@@ -136,4 +136,20 @@ describe('techViews', () => {
     expect(views.get('crossbow')).toMatchObject({ status: 'locked', reason: 'missingPrerequisite' });
     expect(views.size).toBe(TECH_IDS.length);
   });
+
+  it('gives a tech that cannot be researched yet its cost and no turn count', () => {
+    const start = createGame(map, { seed: 1, player: 'jia' });
+    const learned = learn(start, 0, ['farming', 'mining', 'ritual', 'archery']);
+    for (const state of [start, learned]) {
+      let locked = 0;
+      for (const view of techViews(state, 0).values()) {
+        expect(view.cost, view.tech).toBeGreaterThan(0);
+        if (view.status === 'locked') {
+          locked++;
+          expect(view.turns, view.tech).toBeNull();
+        } else if (view.status !== 'known') expect(view.turns, view.tech).toBeGreaterThan(0);
+      }
+      expect(locked).toBeGreaterThan(0);
+    }
+  });
 });
