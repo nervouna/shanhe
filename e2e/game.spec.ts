@@ -149,6 +149,23 @@ test('an observer game on the fixture map runs to its end', async ({ page }) => 
   await expect(page.locator('#end-result')).toHaveAttribute('data-winner', String(report.result?.winner));
   expect(await page.locator('#ranking tbody tr').count()).toBeGreaterThan(1);
   await expect(page.locator('#ranking tbody tr').first()).toHaveClass(/winner/);
+  // the end screen is above everything: whatever of the HUD is still drawn lies under it, and no panel is open
+  expect(ended.ui.notifications).toBeGreaterThan(0);
+  for (const id of ['#notifications', '#city-panel', '#polity-panel', '#selection', '#menu', '#kit-panel', '#overlay']) {
+    await expect(page.locator(id), id).toBeHidden();
+  }
+  const under = await page.evaluate(() => {
+    const end = document.querySelector('#end');
+    const parts = [...document.querySelectorAll<HTMLElement>('#game .panel, #game .note, #toast')].filter((node) => node.getClientRects().length > 0);
+    const above = parts.filter((node) => {
+      const box = node.getBoundingClientRect();
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return end === null || top === null || !end.contains(top);
+    });
+    return { parts: parts.length, above: above.map((node) => node.id || node.className) };
+  });
+  expect(under.parts).toBeGreaterThan(0);
+  expect(under.above).toEqual([]);
   await capture(page, 'end');
 
   await page.click('#new-game');
@@ -286,7 +303,10 @@ test('a player game: research, policies, a trade route, an offer and twelve turn
         expect(withProject.queue).toEqual([{ kind: 'unit', unit: 'warrior' }, { kind: 'building', building: 'festival' }]);
         await expect(page.locator('#city-queue li[data-converts="culture"]')).toHaveCount(1);
         await expect(page.locator('#city-queue li[data-converts="culture"] .option-turns')).toHaveCount(0);
-        await expect(festival).toBeDisabled();
+        // in the queue it is the one in force, and nothing to press
+        await expect(festival).toHaveAttribute('aria-current', 'true');
+        expect(await festival.evaluate((node) => node.tagName)).toBe('DIV');
+        expect((await refusals(page)).bare).toEqual([]);
         // the switch sends setRepeat and shows the city's state
         const repeat = page.locator('#city-repeat');
         await expect(repeat).toHaveAttribute('aria-checked', 'false');
@@ -315,6 +335,17 @@ test('a player game: research, policies, a trade route, an offer and twelve turn
       expect((await ui()).overlay).toBe('tech');
       await expect(page.locator('#tech-overlay')).toBeVisible();
       await expect(page.locator('#tech-tree .tech')).toHaveCount(40);
+      await expect(page.locator('#tech-tree button.tech[data-status="known"]')).toHaveCount(0);
+      await expect(page.locator('#tech-tree div.tech[data-status="known"]')).toHaveCount(
+        await page.evaluate(() => window.__shanhe?.state.polities[window.__shanhe.state.player]?.techs.length ?? -1),
+      );
+      // a tech that cannot be researched yet has its cost and no turn count; an open one has both
+      const metas = await page.locator('#tech-tree .tech').evaluateAll((nodes) =>
+        nodes.map((node) => ({ status: (node as HTMLElement).dataset.status ?? '', meta: node.querySelector('.tech-meta')?.textContent ?? '' })),
+      );
+      for (const node of metas.filter((entry) => entry.status === 'locked')) expect(node.meta).toMatch(/^\d+ 科$/);
+      for (const node of metas.filter((entry) => entry.status === 'open')) expect(node.meta).toMatch(/^\d+ 科 · \d+ 回合$/);
+      expect(metas.filter((entry) => entry.status === 'locked').length).toBeGreaterThan(0);
       if (done.research === 0) await capture(page, 'tech');
       // Ritual first, for the city project it opens; after it whatever is open
       const ritual = page.locator('#tech-tree .tech[data-tech="ritual"][data-status="open"]');
@@ -329,6 +360,12 @@ test('a player game: research, policies, a trade route, an offer and twelve turn
       expect((await ui()).overlay).toBe('policy');
       await expect(page.locator('#policy-overlay')).toBeVisible();
       await expect(page.locator('#policy-cards .policy-card')).toHaveCount(24);
+      // with no card picked up the slots are places, not buttons; a card in its slot is marked and is no button either
+      await expect(page.locator('#policy-slots button.policy-slot')).toHaveCount(0);
+      await expect(page.locator('#policy-cards button[data-status="slotted"]')).toHaveCount(0);
+      const inSlots = (await self()).slots.filter((card) => card !== null).length;
+      await expect(page.locator('#policy-cards .policy-card[data-status="slotted"][aria-current="true"]')).toHaveCount(inSlots);
+      expect((await refusals(page)).bare).toEqual([]);
       const open = page.locator('.policy-card[data-status="open"]').first();
       if ((await open.count()) > 0) {
         const card = await open.getAttribute('data-policy');
@@ -734,6 +771,41 @@ test('nation select shows a kit, a unique unit is in the build menu, and the set
   expect((await ui()).sound).toMatchObject({ silent: true, unlocked: false, volume: 0.25, muted: true });
   await expect(page.locator('#menu h3').first()).toHaveText('Difficulty');
 
+  // on a 1280 × 720 window the open menu covers neither the main action button nor the strip of major nations,
+  // at any interface size and in both languages (twelve English names stand in two rows)
+  const usual = page.viewportSize();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const language of ['en', 'zh'] as const) {
+    if ((await ui()).settings.language !== language) await page.click('#menu-language');
+    for (const size of ['auto', 'small', 'normal', 'large'] as const) {
+      await page.click(`#menu-scale [data-scale="${size}"]`);
+      const layout = await page.evaluate(() => {
+        const box = (selector: string): DOMRect => {
+          const node = document.querySelector(selector);
+          if (node === null || node.getClientRects().length === 0) throw new Error(`${selector} is not shown`);
+          return node.getBoundingClientRect();
+        };
+        const apart = (a: DOMRect, b: DOMRect): boolean => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+        const menu = box('#menu');
+        // the last control of the menu can be brought into it
+        document.querySelector('#menu-close')?.scrollIntoView({ block: 'nearest' });
+        const close = box('#menu-close');
+        return {
+          main: apart(menu, box('#main-action')),
+          majors: apart(menu, box('#majors')),
+          bar: apart(menu, box('#topbar')),
+          closeInMenu: close.top >= menu.top - 1 && close.bottom <= menu.bottom + 1,
+          rows: document.querySelector<HTMLElement>('#majors')?.dataset.rows,
+        };
+      });
+      expect(layout, `${language}, ${size}`).toEqual({ main: true, majors: true, bar: true, closeInMenu: true, rows: language === 'en' ? '2' : '1' });
+    }
+  }
+  if (usual !== null) await page.setViewportSize(usual);
+  await page.click('#menu-scale [data-scale="large"]');
+  await page.click('#menu-language');
+  expect((await ui()).settings).toEqual(changed);
+
   await open(page, url);
   const after = await ui();
   expect(after.settings).toEqual(changed);
@@ -848,6 +920,7 @@ interface SaveData {
   offers: Record<string, unknown>[];
   relations: Record<string, { a: number; b: number; atWar: boolean; since: number; offerA: number; offerB: number }>;
   polities: { gold: number }[];
+  units: { owner: number; moves: number }[];
 }
 
 /** Exports the game from the menu, lets `change` edit the save, and imports the result through the menu's file input. */
@@ -962,10 +1035,12 @@ test('a peace offer is one row of the panel, and a declined one leaves the panel
  * the notification or proposal it answers. `hoverOnly` lists the disabled
  * controls whose only word is a tooltip.
  */
-async function refusals(page: Page): Promise<{ refused: Record<string, string>; hoverOnly: string[] }> {
+async function refusals(page: Page): Promise<{ refused: Record<string, string>; hoverOnly: string[]; bare: string[] }> {
   return page.evaluate(() => {
     const refused: Record<string, string> = {};
     const hoverOnly: string[] = [];
+    // disabled with no reason on the page; the tech tree is the one exception (its column and its lines say it)
+    const bare: string[] = [];
     const visible = (node: Element): boolean => node.getClientRects().length > 0;
     const name = (node: HTMLElement): string =>
       node.id !== '' ? `#${node.id}` : Object.entries(node.dataset).map(([key, value]) => `${key}=${value ?? ''}`).join(',');
@@ -978,8 +1053,9 @@ async function refusals(page: Page): Promise<{ refused: Record<string, string>; 
       // an icon's tooltip is its name; a node of the tech tree shows what it waits for by its place and its lines
       else if (node.title !== '' && !node.classList.contains('icon-only') && !node.classList.contains('tech')) hoverOnly.push(name(node));
       if ((node.dataset.refused ?? '') !== '' && node.title !== '' && !node.classList.contains('icon-only')) hoverOnly.push(name(node));
+      if (shown === '' && !node.classList.contains('tech')) bare.push(name(node));
     }
-    return { refused, hoverOnly };
+    return { refused, hoverOnly, bare };
   });
 }
 
@@ -996,6 +1072,7 @@ test('a disabled control says why on the page: unit actions, buy buttons, policy
   expect(buys).toBeGreaterThan(0);
   let seen = await refusals(page);
   expect(seen.hoverOnly).toEqual([]);
+  expect(seen.bare).toEqual([]);
   expect(Object.keys(seen.refused).filter((key) => key.startsWith('buy='))).toHaveLength(buys);
   for (const [key, reason] of Object.entries(seen.refused)) expect(reason, key).toBe('金钱不足');
   await expect(page.locator('#city-panel [data-buy="unit:warrior"]')).toHaveAttribute('data-refused', 'notEnoughGold');
@@ -1014,7 +1091,10 @@ test('a disabled control says why on the page: unit actions, buy buttons, policy
   await expect(fortify).toHaveAttribute('data-refused', 'alreadyFortified');
   seen = await refusals(page);
   expect(seen.hoverOnly).toEqual([]);
+  expect(seen.bare).toEqual([]);
   expect(seen.refused['action=fortify,refused=alreadyFortified']).toBe('已处于该状态');
+  // fortifying took its moves: it cannot be skipped either, and Skip says so
+  expect(seen.refused['action=skip,refused=noMovesLeft']).toBe('移动力已用尽');
   await page.keyboard.press('Escape');
 
   // every card that cannot be unlocked says whether it waits for culture or for its era
@@ -1023,6 +1103,7 @@ test('a disabled control says why on the page: unit actions, buy buttons, policy
   expect(locked).toBeGreaterThan(12);
   seen = await refusals(page);
   expect(seen.hoverOnly).toEqual([]);
+  expect(seen.bare).toEqual([]);
   const reasons = Object.entries(seen.refused).filter(([key]) => key.startsWith('policy='));
   expect(reasons).toHaveLength(locked);
   for (const [key, reason] of reasons) expect(['文化不足', '时代未到'], key).toContain(reason);
@@ -1033,6 +1114,8 @@ test('a disabled control says why on the page: unit actions, buy buttons, policy
   await reimport(page, (save) => {
     withOffers(save);
     save.relations[`0:${YI}`] = { a: 0, b: YI, atWar: true, since: save.turn - 1, offerA: 0, offerB: 0 };
+    // and the player's units have used up their moves
+    for (const unit of save.units) if (unit.owner === 0) unit.moves = 0;
   });
   const note = page.locator('#notifications .note[data-offer-kind="offer"]');
   await expect(note.locator('[data-offer="accept"]')).toBeDisabled();
@@ -1045,7 +1128,32 @@ test('a disabled control says why on the page: unit actions, buy buttons, policy
   await expect(page.locator('#polity-offers .offer[data-refused="atWar"] .reason')).toHaveText('双方正在交战');
   // the war with Yi is one turn old: the peace button says so
   await expect(page.locator('#polity-controls [data-control="makePeace"] .reason')).not.toBeEmpty();
-  expect((await refusals(page)).hoverOnly).toEqual([]);
+  seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  expect(seen.bare).toEqual([]);
+  await page.click('#polity-close');
+
+  // a unit with no moves left cannot be skipped, and Skip says so as the other unit actions do
+  const tired = await page.evaluate(() => {
+    const handle = window.__shanhe;
+    if (handle === undefined) throw new Error('window.__shanhe is not set');
+    const unit = handle.state.units.find((entry) => entry.owner === handle.state.player && entry.moves === 0);
+    if (unit === undefined) throw new Error('no unit without moves');
+    handle.render.renderer.focusHex(unit.hex, { immediate: true });
+    return { id: unit.id, hex: unit.hex };
+  });
+  const onUnit = (await hexPoints(page, [tired.hex]))[tired.hex];
+  if (onUnit === undefined) throw new Error('the unit is not on screen');
+  await page.mouse.click(onUnit.x, onUnit.y);
+  expect(await page.evaluate(() => window.__shanhe?.ui.selectedUnit)).toBe(tired.id);
+  const skip = page.locator('#selection [data-action="skip"]');
+  await expect(skip).toBeDisabled();
+  await expect(skip).toHaveAttribute('data-refused', 'noMovesLeft');
+  await expect(skip.locator('.reason')).toHaveText('移动力已用尽');
+  seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  expect(seen.bare).toEqual([]);
+  expect(seen.refused['action=skip,refused=noMovesLeft']).toBe('移动力已用尽');
   expect(errors).toEqual([]);
 });
 
@@ -1351,6 +1459,7 @@ test('resting the pointer on a hex shows its details, in both languages and with
   await expect(page.locator('#hex-card')).toBeVisible();
   await expect(page.locator('#hex-card [data-line="unit"] .piece')).toHaveText('兵');
   await expect(page.locator('#hex-card [data-line="city"]')).toHaveCount(1);
+  await expect(page.locator('#hex-card [data-line="owner"]')).toHaveText('甲国');
   expect((await page.evaluate(() => window.__shanhe?.ui.selectedUnit)) ?? null).toBeNull();
   await capture(page, 'card-zh');
 

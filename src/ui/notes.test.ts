@@ -171,13 +171,13 @@ describe('pendingDrafts', () => {
       { kind: 'offer', id: horses!.id },
       { kind: 'peace', from: DING },
     ]);
-    expect(drafts.map((draft) => draft.text())).toEqual(['乙国向你提议：开放边界', '丙国向你提议：出售马，每回合 3 金', '丁国求和']);
+    expect(drafts.map((draft) => draft.text())).toEqual(['乙国提议互相开放边界', '丙国愿向你出售马，每回合 3 金', '丁国求和']);
     // each points at the capital of the nation that asks
     expect(drafts.map((draft) => draft.hex)).toEqual([YI, BING, DING].map((polity) => site(map.polities[polity]!.capitalZone)));
     setLanguage('en');
     expect(drafts.map((draft) => draft.text())).toEqual([
-      'Yi proposes to you: Open borders',
-      'Bing proposes to you: sells you Horses for 3 gold a turn',
+      'Yi proposes open borders',
+      'Bing offers to sell you Horses for 3 gold a turn',
       'Ding offers peace',
     ]);
   });

@@ -8,7 +8,7 @@ import { dictionaries, getLanguage, t } from '../shared/i18n.ts';
 import type { TranslationKey } from '../shared/i18n.ts';
 import { standingWith } from './diplomacy.ts';
 import type { Standing } from './diplomacy.ts';
-import { button, el, iconOnly, refuse, stat } from './dom.ts';
+import { button, controlOr, el, iconOnly, refuse, stat } from './dom.ts';
 import {
   buildingName,
   eraName,
@@ -152,20 +152,26 @@ export function techOverlay(view: View): HTMLElement {
     });
     const meta = t('tech.cost', { cost: info.cost }) + (info.turns === null ? '' : ` · ${turnsText(info.turns)}`);
     const chosen = info.status === 'open' || info.status === 'current';
+    // a tech that is known is no choice any more: it stands in the tree as what was learned
+    const kind = controlOr(info.status === 'known', 'tech');
     const item = el(
-      'button',
+      kind.tag,
       {
-        class: 'tech',
+        class: kind.class,
         data: { tech, status: info.status },
         disabled: !chosen || view.busy,
         ...(info.reason === null ? {} : { title: rejectText(info.reason) }),
-        onClick: () => {
-          if (info.status === 'open' && !view.act({ type: 'setResearch', polity: player, tech })) {
-            view.refresh();
-            return;
-          }
-          view.closeOverlay();
-        },
+        ...(kind.tag === 'div'
+          ? {}
+          : {
+              onClick: () => {
+                if (info.status === 'open' && !view.act({ type: 'setResearch', polity: player, tech })) {
+                  view.refresh();
+                  return;
+                }
+                view.closeOverlay();
+              },
+            }),
       },
       el('span', { class: 'tech-name', text: techName(tech) }),
       info.status !== 'known' && el('span', { class: 'tech-meta', text: meta }),
@@ -214,23 +220,28 @@ export function policyOverlay(view: View, local: PolicyOverlayState): HTMLElemen
 
   const slots = el(
     'div',
-    { id: 'policy-slots' },
+    { id: 'policy-slots', role: 'list' },
     ...self.slots.map((card, slot) => {
       const reason = picked === null ? null : check(state, { type: 'slotPolicy', polity: player, policy: picked, slot });
       // a slot emptied during the cooldown takes no card yet: it says so, and from which turn it does, before a card is tried
       const opens = slotOpensOn(state, player, slot);
       const cooling = opens > state.turn && (card === null || reason === 'swapCooldown');
+      // with no card picked up a slot is a place, not a control: it becomes one when a card looks for its slot
+      const kind = controlOr(picked === null, `policy-slot${card === null ? ' empty' : ''}`);
       const place = el(
-        'button',
+        kind.tag,
         {
-          class: `policy-slot${card === null ? ' empty' : ''}`,
+          class: kind.class,
           data: { slot, card: card ?? '', ...(cooling ? { refused: 'swapCooldown', opens } : {}) },
-          disabled: picked === null || reason !== null || view.busy,
-          onClick: () => {
-            if (picked === null) return;
-            if (view.act({ type: 'slotPolicy', polity: player, policy: picked, slot })) local.picked = null;
-            view.refresh();
-          },
+          disabled: reason !== null || view.busy,
+          ...(picked === null
+            ? {}
+            : {
+                onClick: () => {
+                  if (view.act({ type: 'slotPolicy', polity: player, policy: picked, slot })) local.picked = null;
+                  view.refresh();
+                },
+              }),
         },
         el('span', { class: 'card-name', text: card === null ? t('policy.empty') : policyName(card) }),
         card !== null && el('span', { class: 'card-effect', text: policyEffect(card) }),
@@ -242,7 +253,7 @@ export function policyOverlay(view: View, local: PolicyOverlayState): HTMLElemen
       const empty = { type: 'slotPolicy', polity: player, policy: null, slot } as const;
       return el(
         'div',
-        { class: 'slot-wrap' },
+        { class: 'slot-wrap', role: 'listitem' },
         place,
         card !== null &&
           iconOnly('close', t('policy.clear'), () => {
@@ -273,20 +284,27 @@ export function policyOverlay(view: View, local: PolicyOverlayState): HTMLElemen
       const empty = unlocked
         ? self.slots.findIndex((other, slot) => other === null && check(state, { type: 'slotPolicy', polity: player, policy: card, slot }) === null)
         : -1;
+      // a card that is in its slot is in force: there is nothing left to do with it here
+      const frame = controlOr(slotted, `policy-card${picked === card ? ' active' : ''}`);
       grid.append(
         refuse(el(
-          'button',
+          frame.tag,
           {
-            class: `policy-card${picked === card ? ' active' : ''}`,
+            class: frame.class,
             data: { policy: card, status },
-            disabled: slotted || status === 'locked' || view.busy,
-            onClick: () => {
-              if (status === 'open') view.act({ type: 'unlockPolicy', polity: player, policy: card });
-              else if (status === 'unlocked' && empty >= 0) {
-                view.act({ type: 'slotPolicy', polity: player, policy: card, slot: empty });
-              } else if (status === 'unlocked') local.picked = picked === card ? null : card;
-              view.refresh();
-            },
+            disabled: status === 'locked' || view.busy,
+            current: slotted,
+            ...(slotted
+              ? {}
+              : {
+                  onClick: () => {
+                    if (status === 'open') view.act({ type: 'unlockPolicy', polity: player, policy: card });
+                    else if (status === 'unlocked' && empty >= 0) {
+                      view.act({ type: 'slotPolicy', polity: player, policy: card, slot: empty });
+                    } else if (status === 'unlocked') local.picked = picked === card ? null : card;
+                    view.refresh();
+                  },
+                }),
           },
           el('span', { class: 'card-name', text: policyName(card) }),
           el('span', { class: 'card-effect', text: policyEffect(card) }),
