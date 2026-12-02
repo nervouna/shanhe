@@ -5,7 +5,7 @@
  * query calls legal is what `applyAction` accepts.
  */
 
-import { buyCost, checkStep, stepCost, upgradeCost, upgradePrice, validate } from './actions.ts';
+import { buyCost, checkStep, execute, stepCost, upgradeCost, upgradePrice, validate } from './actions.ts';
 import { improvableHexes, itemCost } from './cities.ts';
 import {
   amphibiousFactor,
@@ -17,7 +17,7 @@ import {
   hexesApart,
   militaryStrength,
 } from './combat.ts';
-import { at, atWar, cityAtHex, createCtx, isEmbarked, relationKey, relationOf } from './context.ts';
+import { at, atWar, cityAtHex, cloneState, createCtx, isEmbarked, relationKey, relationOf } from './context.ts';
 import type { Ctx } from './context.ts';
 import { AIR_STRIKE, CAPITAL_PERCENT, DIPLOMACY, PROJECT, TRADE, conquestTarget, supplySurcharge, unitDef } from './data.ts';
 import type { AgreementKind, PolicyId, TechId, Yields } from './data.ts';
@@ -729,4 +729,44 @@ export function navigable(state: GameState, hex: number): boolean {
 export function victoryBarred(state: GameState, polity: number): boolean {
   const ctx = ctxOf(state);
   return contenders(ctx).includes(polity) && !mayWin(ctx, polity);
+}
+
+// ------------------------------------------------------------- declaring war
+
+/** What a declaration of war would end and whom it would bring in. */
+export interface WarOutcome {
+  /** The agreements that would end: between the two, and between each side and the other's vassals. */
+  readonly agreements: readonly { readonly kind: AgreementKind; readonly a: number; readonly b: number }[];
+  /** The resource deals that would end. */
+  readonly deals: readonly { readonly seller: number; readonly buyer: number; readonly resource: string }[];
+  /** The trade routes that would end, as they are in `state.routes` now. */
+  readonly routes: readonly Readonly<TradeRoute>[];
+  /** Who else would enter the war: `polity` against `against`, at the side of `with`. */
+  readonly joins: readonly { readonly polity: number; readonly against: number; readonly with: number }[];
+}
+
+/**
+ * What would end if `polity` declared war on `target` now, and who would
+ * join the war. The declaration is carried out on a copy of the state and
+ * what the rules did there is read back, so this names exactly what they
+ * will cancel. Null if the rules refuse the declaration.
+ */
+export function warOutcome(state: GameState, polity: number, target: number): WarOutcome | null {
+  const action: Action = { type: 'declareWar', polity, target };
+  if (validate(ctxOf(state), action) !== null) return null;
+  const ctx = createCtx(cloneState(state));
+  execute(ctx, action);
+  const agreements: WarOutcome['agreements'][number][] = [];
+  const deals: WarOutcome['deals'][number][] = [];
+  const routes: Readonly<TradeRoute>[] = [];
+  const joins: WarOutcome['joins'][number][] = [];
+  for (const event of ctx.events) {
+    if (event.type === 'agreementEnded') agreements.push({ kind: event.agreement, a: event.a, b: event.b });
+    else if (event.type === 'dealEnded') deals.push({ seller: event.seller, buyer: event.buyer, resource: event.resource });
+    else if (event.type === 'routeEnded') {
+      const route = state.routes.find((entry) => entry.id === event.route);
+      if (route !== undefined) routes.push(route);
+    } else if (event.type === 'warJoined') joins.push({ polity: event.polity, against: event.against, with: event.with });
+  }
+  return { agreements, deals, routes, joins };
 }

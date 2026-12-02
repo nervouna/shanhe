@@ -38,6 +38,7 @@ export function clearAutosave(source: MapSource): void {
   try {
     window.localStorage.removeItem(key(source));
     window.localStorage.removeItem(memoryKey(source));
+    window.localStorage.removeItem(fallKey(source));
   } catch {
     // nothing to clear
   }
@@ -72,6 +73,44 @@ export function readMemory(source: MapSource, state: GameState): BoardMemory | n
     const data = JSON.parse(text) as { stamp?: unknown; memory?: unknown } | null;
     if (typeof data !== 'object' || data === null || data.stamp !== stampOf(state)) return null;
     return decodeMemory(data.memory, state.map);
+  } catch {
+    return null;
+  }
+}
+
+function fallKey(source: MapSource): string {
+  return `shanhe.fall.${source}`;
+}
+
+/** How the player's nation ended: who annexed it, and in which turn. */
+export interface Fall {
+  readonly by: number;
+  readonly turn: number;
+}
+
+/**
+ * Stores how the player's nation fell next to the autosave: the save holds
+ * only that the nation is gone, not who took it or when.
+ */
+export function writeFall(source: MapSource, state: GameState, fall: Fall): void {
+  try {
+    window.localStorage.setItem(fallKey(source), JSON.stringify({ game: `${state.seed}:${state.player}`, by: fall.by, turn: fall.turn }));
+  } catch {
+    // the end screen then says less
+  }
+}
+
+/** The stored fall if it belongs to this game and names a polity of its map and a turn it has seen, or null. */
+export function readFall(source: MapSource, state: GameState): Fall | null {
+  try {
+    const text = window.localStorage.getItem(fallKey(source));
+    if (text === null) return null;
+    const data = JSON.parse(text) as { game?: unknown; by?: unknown; turn?: unknown } | null;
+    if (typeof data !== 'object' || data === null || data.game !== `${state.seed}:${state.player}`) return null;
+    const { by, turn } = data;
+    if (typeof by !== 'number' || !Number.isInteger(by) || by < 0 || by >= state.polities.length) return null;
+    if (typeof turn !== 'number' || !Number.isInteger(turn) || turn < 1 || turn > state.turn) return null;
+    return { by, turn };
   } catch {
     return null;
   }

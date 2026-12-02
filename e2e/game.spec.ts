@@ -51,7 +51,9 @@ test('an observer game on the fixture map runs to its end', async ({ page }) => 
   expect(await page.evaluate(() => window.__shanhe?.ui.screen)).toBe('start');
   await capture(page, 'start');
 
-  await page.evaluate(() => window.__shanhe?.startGame({ observe: true, seed: 1, map: 'fixture' }));
+  // a seed whose game ends by conquest: the capital that falls in the last turn is news, so the end screen
+  // comes while there are notifications, which it must not draw
+  await page.evaluate(() => window.__shanhe?.startGame({ observe: true, seed: 11, map: 'fixture' }));
   // the observer sees everything: no fog, and every unit of the state is on the board
   const watched = await page.evaluate(() => {
     const handle = window.__shanhe;
@@ -150,6 +152,7 @@ test('an observer game on the fixture map runs to its end', async ({ page }) => 
   expect(await page.locator('#ranking tbody tr').count()).toBeGreaterThan(1);
   await expect(page.locator('#ranking tbody tr').first()).toHaveClass(/winner/);
   // the end screen is above everything: whatever of the HUD is still drawn lies under it, and no panel is open
+  expect(report.result?.kind, 'this seed no longer ends by conquest: pick one that does').toBe('conquest');
   expect(ended.ui.notifications).toBeGreaterThan(0);
   for (const id of ['#notifications', '#city-panel', '#polity-panel', '#selection', '#menu', '#kit-panel', '#overlay']) {
     await expect(page.locator(id), id).toBeHidden();

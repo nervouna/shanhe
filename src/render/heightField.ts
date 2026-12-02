@@ -326,6 +326,20 @@ function smooth(from: number, to: number, value: number): number {
 }
 
 /**
+ * The work of {@link heightFieldFromHeightmap} in parts: the rows of the
+ * heightmap can be worked out a few at a time, so that the page that loads
+ * a large map gets a turn in between.
+ */
+export interface HeightmapWork {
+  /** Rows of the heightmap. */
+  readonly rows: number;
+  /** Works out the rows from `from` up to, not including, `to`. Every row is to be filled once. */
+  fill(from: number, to: number): void;
+  /** The field, once every row is filled. */
+  finish(): HeightField;
+}
+
+/**
  * Builds the ground from the samples of the map's heightmap file (see
  * `MapHeightmap` for the layout), and fits it to the water of the hexes:
  *
@@ -341,12 +355,12 @@ function smooth(from: number, to: number, value: number): number {
  *
  * @throws if `samples` does not have `heightmap.width * heightmap.height` entries.
  */
-export function heightFieldFromHeightmap(
+export function heightmapWork(
   map: MapData,
   samples: Uint16Array,
   waterLevel: Float32Array,
   lakes?: LakeField,
-): HeightField {
+): HeightmapWork {
   const { width: cols, height: rows, metresPerUnit, baseMetres, world } = map.heightmap;
   if (samples.length !== cols * rows) {
     throw new Error(`heightmap: ${samples.length} samples, expected ${cols * rows}`);
@@ -425,77 +439,91 @@ export function heightFieldFromHeightmap(
   /** Per volcano hex: the height its cone stands on. */
   const shoulders = new Map<number, number>();
 
-  for (let j = 0; j < rows; j++) {
-    const z = zAt(j);
-    for (let i = 0; i < cols; i++) {
-      const x = xAt(i);
-      let height = rawAt(i, j);
-      const hex = worldToHex({ x, z }, layout);
-      if (inGrid(map, hex)) {
-        const index = hexIndex(hex.col, hex.row, map.width);
-        const terrain = map.terrain[index] as number;
-        const level = waterLevel[index] as number;
-        const lake = lakes?.at(x, z, index) ?? null;
-        const sea = terrain === Terrain.Ocean || terrain === Terrain.Coast;
-        // (a lake by the sea ends where the sea's hexes begin)
-        if (lake !== null && lake.distance < LAKE_BANK * size && !sea) {
-          const surface = lakes?.levels[lake.body] as number;
-          const across = lake.distance / size;
-          if (across < 0) {
-            // the bed: under water from the shore inwards, down to the lake's depth
-            height = Math.min(height, surface - Math.min(-across * SHORE_SLOPE_METRES, LAKE_DEPTH_METRES) * scale);
-          } else {
-            // the bank: above the water from the shore outwards
-            height = Math.max(height, surface + Math.min(across * SHORE_SLOPE_METRES, BANK_TOP_METRES) * scale);
-          }
-        } else if (terrain === Terrain.Lake && lakes === undefined) {
-          if (height >= level - shallow && height <= level + scale) height = level - shallow;
-        } else if (sea) {
-          // a water hex may still hold real land; only flat water is lowered
-          if (height >= level - shallow && height <= level + scale) height = level - shallow;
-        } else if (height < floor) {
-          // how much of the floor applies: all of it inland, none by the sea but near the inland hexes
-          let share = 1;
-          if (inland[index] === 0) {
-            let nearest = Infinity;
-            for (let d = 0; d < 6; d++) {
-              const n = hexNeighbor(hex, d);
-              if (!inGrid(map, n) || inland[hexIndex(n.col, n.row, map.width)] === 0) continue;
-              const p = hexToWorld(n, layout);
-              nearest = Math.min(nearest, Math.hypot(p.x - x, p.z - z) - halfWidth);
+  const fill = (from: number, to: number): void => {
+    for (let j = from; j < to; j++) {
+      const z = zAt(j);
+      for (let i = 0; i < cols; i++) {
+        const x = xAt(i);
+        let height = rawAt(i, j);
+        const hex = worldToHex({ x, z }, layout);
+        if (inGrid(map, hex)) {
+          const index = hexIndex(hex.col, hex.row, map.width);
+          const terrain = map.terrain[index] as number;
+          const level = waterLevel[index] as number;
+          const lake = lakes?.at(x, z, index) ?? null;
+          const sea = terrain === Terrain.Ocean || terrain === Terrain.Coast;
+          // (a lake by the sea ends where the sea's hexes begin)
+          if (lake !== null && lake.distance < LAKE_BANK * size && !sea) {
+            const surface = lakes?.levels[lake.body] as number;
+            const across = lake.distance / size;
+            if (across < 0) {
+              // the bed: under water from the shore inwards, down to the lake's depth
+              height = Math.min(height, surface - Math.min(-across * SHORE_SLOPE_METRES, LAKE_DEPTH_METRES) * scale);
+            } else {
+              // the bank: above the water from the shore outwards
+              height = Math.max(height, surface + Math.min(across * SHORE_SLOPE_METRES, BANK_TOP_METRES) * scale);
             }
-            share = 1 - smooth(COAST_KEEP[0] * size, COAST_KEEP[1] * size, nearest);
+          } else if (terrain === Terrain.Lake && lakes === undefined) {
+            if (height >= level - shallow && height <= level + scale) height = level - shallow;
+          } else if (sea) {
+            // a water hex may still hold real land; only flat water is lowered
+            if (height >= level - shallow && height <= level + scale) height = level - shallow;
+          } else if (height < floor) {
+            // how much of the floor applies: all of it inland, none by the sea but near the inland hexes
+            let share = 1;
+            if (inland[index] === 0) {
+              let nearest = Infinity;
+              for (let d = 0; d < 6; d++) {
+                const n = hexNeighbor(hex, d);
+                if (!inGrid(map, n) || inland[hexIndex(n.col, n.row, map.width)] === 0) continue;
+                const p = hexToWorld(n, layout);
+                nearest = Math.min(nearest, Math.hypot(p.x - x, p.z - z) - halfWidth);
+              }
+              share = 1 - smooth(COAST_KEEP[0] * size, COAST_KEEP[1] * size, nearest);
+            }
+            height += (floor - height) * share;
           }
-          height += (floor - height) * share;
-        }
-        if (sites.has(index) && height < floor) {
-          // a city and the yard before its gate stand on dry ground, also on a hex that is half sea
-          const p = hexToWorld(hex, layout);
-          const dx = (x - p.x) / size;
-          const dz = (z - p.z) / size;
-          const town = Math.hypot(dx / (0.64 * CITY_WIDE), (dz + CITY_NORTH) / (0.64 * CITY_DEEP));
-          const yard = Math.hypot(dx, dz - GARRISON_OFFSET) / 0.62;
-          height += (floor - height) * (1 - smooth(1.05, 1.5, Math.min(town, yard)));
-        }
-        if (map.feature[index] === Feature.Volcano) {
-          const p = hexToWorld(hex, layout);
-          // the cone stands on a shoulder as high as the middle of its hex: its rim is level
-          let shoulder = shoulders.get(index);
-          if (shoulder === undefined) {
-            const ci = Math.round(((p.x - world.minX) / (world.maxX - world.minX)) * (cols - 1));
-            const cj = Math.round(((p.z - world.minZ) / (world.maxZ - world.minZ)) * (rows - 1));
-            shoulder = Math.max(rawAt(Math.min(Math.max(ci, 0), cols - 1), Math.min(Math.max(cj, 0), rows - 1)), floor);
-            shoulders.set(index, shoulder);
+          if (sites.has(index) && height < floor) {
+            // a city and the yard before its gate stand on dry ground, also on a hex that is half sea
+            const p = hexToWorld(hex, layout);
+            const dx = (x - p.x) / size;
+            const dz = (z - p.z) / size;
+            const town = Math.hypot(dx / (0.64 * CITY_WIDE), (dz + CITY_NORTH) / (0.64 * CITY_DEEP));
+            const yard = Math.hypot(dx, dz - GARRISON_OFFSET) / 0.62;
+            height += (floor - height) * (1 - smooth(1.05, 1.5, Math.min(town, yard)));
           }
-          const r = Math.hypot(x - p.x, z - p.z) / size;
-          height += (shoulder - height) * smooth(VOLCANO_RADIUS, VOLCANO_RADIUS * 0.45, r);
-          height += volcanoRise((x - p.x) / size, (z - p.z) / size) * size;
+          if (map.feature[index] === Feature.Volcano) {
+            const p = hexToWorld(hex, layout);
+            // the cone stands on a shoulder as high as the middle of its hex: its rim is level
+            let shoulder = shoulders.get(index);
+            if (shoulder === undefined) {
+              const ci = Math.round(((p.x - world.minX) / (world.maxX - world.minX)) * (cols - 1));
+              const cj = Math.round(((p.z - world.minZ) / (world.maxZ - world.minZ)) * (rows - 1));
+              shoulder = Math.max(rawAt(Math.min(Math.max(ci, 0), cols - 1), Math.min(Math.max(cj, 0), rows - 1)), floor);
+              shoulders.set(index, shoulder);
+            }
+            const r = Math.hypot(x - p.x, z - p.z) / size;
+            height += (shoulder - height) * smooth(VOLCANO_RADIUS, VOLCANO_RADIUS * 0.45, r);
+            height += volcanoRise((x - p.x) / size, (z - p.z) / size) * size;
+          }
         }
+        heights[j * cols + i] = height;
       }
-      heights[j * cols + i] = height;
     }
-  }
-  return fieldFromHeights(cols, rows, world, heights);
+  };
+  return { rows, fill, finish: () => fieldFromHeights(cols, rows, world, heights) };
+}
+
+/** The height field of {@link heightmapWork}, worked out in one go. */
+export function heightFieldFromHeightmap(
+  map: MapData,
+  samples: Uint16Array,
+  waterLevel: Float32Array,
+  lakes?: LakeField,
+): HeightField {
+  const work = heightmapWork(map, samples, waterLevel, lakes);
+  work.fill(0, work.rows);
+  return work.finish();
 }
 
 /** Ground height at a world point, bilinear between samples and clamped at the edges. */
@@ -524,6 +552,33 @@ export function sampleHeight(field: HeightField, x: number, z: number): number {
  * @param heightmapSamples content of the map's heightmap file. Without it
  *   the ground is built from the hex elevations.
  */
+/** Rows of the heightmap worked out between two pauses of {@link createSurfaceInSteps}. */
+const ROWS_PER_STEP = 96;
+
+/**
+ * {@link createSurface}, with a pause after every few rows of the heightmap:
+ * working the real map's relief out takes several tenths of a second, and
+ * in one piece that is one long task of the page.
+ *
+ * @param pause resolves when the work may go on.
+ */
+export async function createSurfaceInSteps(
+  map: MapData,
+  heightmapSamples: Uint16Array | undefined,
+  pause: () => Promise<void>,
+): Promise<Surface> {
+  if (heightmapSamples === undefined) return createSurface(map);
+  const waterLevel = computeWaterLevels(map, false);
+  const lakes = createLakeField(map);
+  await pause();
+  const work = heightmapWork(map, heightmapSamples, waterLevel, lakes);
+  for (let row = 0; row < work.rows; row += ROWS_PER_STEP) {
+    work.fill(row, Math.min(work.rows, row + ROWS_PER_STEP));
+    await pause();
+  }
+  return { map, waterLevel, lakes, field: work.finish() };
+}
+
 export function createSurface(map: MapData, heightmapSamples?: Uint16Array): Surface {
   if (heightmapSamples !== undefined) {
     const waterLevel = computeWaterLevels(map, false);

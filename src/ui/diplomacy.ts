@@ -3,18 +3,20 @@
  * gift and deal, each with the rules' reason when it is refused now.
  */
 
+import { BALANCE, DIPLOMACY } from '../core/data.ts';
 import type { AgreementKind } from '../core/data.ts';
 import { NO_POLITY, agreementsOf } from '../core/game.ts';
 import type { Action, Agreement, Deal, GameState, Offer, RejectReason } from '../core/game.ts';
 import { ambitionOf } from '../core/kits.ts';
 import type { Ambition } from '../core/kits.ts';
-import { atWarWith, checkAction, dealOptions, peaceMakesVassal, vassalRoom } from '../core/query.ts';
+import { atWarWith, checkAction, dealOptions, peaceMakesVassal, vassalRoom, warOutcome } from '../core/query.ts';
 import type { FavourCause, FavourStanding, PowerTerm } from '../core/query.ts';
 import { t } from '../shared/i18n.ts';
 import type { TranslationKey } from '../shared/i18n.ts';
 import type { MapData } from '../shared/mapData.ts';
-import { agreementName, polityName, rejectText, resourceName } from './names.ts';
+import { agreementName, cityName, polityName, portName, rejectText, resourceName } from './names.ts';
 import { peaceWaiting } from './pending.ts';
+import { signed } from './view.ts';
 
 /** The agreements a polity can propose and cancel, in the order the panel lists them. */
 export const PROPOSABLE: readonly Exclude<AgreementKind, 'truce'>[] = ['tradePact', 'openBorders', 'alliance', 'vassalage'];
@@ -287,4 +289,93 @@ export function causeText(map: MapData, row: FavourRow): string {
     return t(key);
   }
   return agreementName(cause);
+}
+
+/** What being a vassal means for a polity, as the interface says it. */
+export interface VassalTerms {
+  readonly overlord: number;
+  /** That a vassal cannot win. */
+  readonly cannotWin: string;
+  /** How the tie ends, with the rules' own numbers. */
+  readonly ends: string;
+}
+
+/**
+ * What the player is told while `polity` is a vassal, or null while it is
+ * free. The ways out are the rules': the overlord lets it go, loses its
+ * capital, is annexed or becomes a vassal itself, or the vassal leaves once
+ * the tie has lasted `DIPLOMACY.minTurns` turns, favour is down to
+ * `BALANCE.vassalLeavesFavour` and the overlord's army is under
+ * `BALANCE.vassalAweRatio` times its own.
+ */
+export function vassalTerms(state: GameState, polity: number): VassalTerms | null {
+  const overlord = state.polities[polity]?.overlord ?? NO_POLITY;
+  if (overlord === NO_POLITY) return null;
+  const name = polityName(state.map, overlord);
+  return {
+    overlord,
+    cannotWin: t('vassal.cannotWin', { overlord: name }),
+    ends: t('vassal.ends', {
+      overlord: name,
+      turns: DIPLOMACY.minTurns,
+      favour: signed(BALANCE.vassalLeavesFavour),
+      ratio: BALANCE.vassalAweRatio,
+    }),
+  };
+}
+
+/** What declaring war on a polity would do, for the confirmation: a line for each thing that ends and each polity that joins. */
+export interface WarWarning {
+  readonly target: number;
+  readonly agreements: number;
+  readonly deals: number;
+  readonly routes: number;
+  readonly joins: number;
+  readonly lines: readonly string[];
+}
+
+/**
+ * What the player is shown before war is declared on `target`: the
+ * agreements, deals and trade routes the rules would end and the polities
+ * they would bring into the war, read from the rules themselves
+ * ({@link warOutcome}). Null if the rules refuse the declaration.
+ */
+export function warWarning(state: GameState, me: number, target: number): WarWarning | null {
+  const outcome = warOutcome(state, me, target);
+  if (outcome === null) return null;
+  const { map } = state;
+  const lines = [
+    ...outcome.agreements.map((entry) =>
+      t('war.ends.agreement', { a: polityName(map, entry.a), b: polityName(map, entry.b), agreement: agreementName(entry.kind) }),
+    ),
+    ...outcome.deals.map((deal) =>
+      t('war.ends.deal', {
+        seller: polityName(map, deal.seller),
+        buyer: polityName(map, deal.buyer),
+        resource: resourceName(map, deal.resource),
+      }),
+    ),
+    ...outcome.routes.map((route) =>
+      t('war.ends.route', {
+        owner: polityName(map, route.owner),
+        from: cityName(map, route.from),
+        to: route.toCity >= 0 ? cityName(map, route.toCity) : portName(map, route.toPort),
+      }),
+    ),
+    ...outcome.joins.map((join) =>
+      t('war.joins', {
+        polity: polityName(map, join.polity),
+        with: polityName(map, join.with),
+        against: polityName(map, join.against),
+      }),
+    ),
+  ];
+  return {
+    target,
+    agreements: outcome.agreements.length,
+    deals: outcome.deals.length,
+    routes: outcome.routes.length,
+    joins: outcome.joins.length,
+    lines,
+  };
 }

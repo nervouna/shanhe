@@ -186,7 +186,7 @@ describe('build queue', () => {
     expect(topo.coastal[0]).toBe(false);
     expect(topo.coastal[8]).toBe(true);
     expect(applyAction(later, { type: 'queueBuild', polity: JIA, city: 0, item: { kind: 'building', building: 'harbour' } })).toMatchObject({ ok: false, reason: 'needsCoast' });
-    expect(applyAction(later, { type: 'queueBuild', polity: JIA, city: 0, item: { kind: 'unit', unit: 'galley' } })).toMatchObject({ ok: false, reason: 'needsCoast' });
+    expect(applyAction(later, { type: 'queueBuild', polity: JIA, city: 0, item: { kind: 'unit', unit: 'galley' } })).toMatchObject({ ok: false, reason: 'needsPort' });
     const afloat = run(queue(later, { kind: 'unit', unit: 'galley' }, 8), 20).state;
     // The AI that owns it may have upgraded the galley since: any ship of the city will do.
     const ship = afloat.units.find((unit) => unit.owner === afloat.cities[8]!.owner && UNITS[unit.type]!.domain === 'sea')!;

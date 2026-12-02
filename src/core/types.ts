@@ -613,6 +613,7 @@ export type RejectReason =
   | 'alreadyBuilt'
   | 'alreadyQueued'
   | 'needsCoast'
+  | 'needsPort'
   | 'badHex'
   | 'badIndex'
   | 'badTarget'
