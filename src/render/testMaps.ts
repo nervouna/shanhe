@@ -1,6 +1,7 @@
 /** Small synthetic maps for the renderer's tests. */
 
 import { MAP_FORMAT_VERSION, NO_RESOURCE, NO_ZONE, OWNER_UNOWNED, Terrain } from '../shared/mapData.ts';
+import { HEIGHTMAP_ENCODING } from '../shared/heightCodec.ts';
 import type { MapData } from '../shared/mapData.ts';
 
 export interface FlatMapOptions {
@@ -39,6 +40,7 @@ export function createFlatMap(options: FlatMapOptions): MapData {
     offMapPorts: [],
     heightmap: {
       file: 'flat.height.bin',
+      encoding: HEIGHTMAP_ENCODING,
       width: 5,
       height: 4,
       metresPerUnit: 0.5,

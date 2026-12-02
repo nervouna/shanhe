@@ -44,7 +44,13 @@ export const LAYOUT_KM: HexLayout = {
 /** Samples per row of the heightmap. The number of rows follows from the frame. */
 export const HEIGHTMAP_WIDTH = 2048;
 export const HEIGHTMAP_BASE_METRES = -11000;
-export const HEIGHTMAP_METRES_PER_UNIT = 0.5;
+/** The step of the stored samples: nothing finer shows on the board. */
+export const HEIGHTMAP_METRES_PER_UNIT = 2;
+/** The grid elevations are put on before they are stored: as fine as the elevation model is interpolated. */
+export const HEIGHTMAP_SOURCE_STEP_METRES = 0.5;
+/** Below this elevation the sea floor is stored in steps of `HEIGHTMAP_DEEP_STEP_METRES`: it is seen through deep water only. */
+export const HEIGHTMAP_DEEP_METRES = -96;
+export const HEIGHTMAP_DEEP_STEP_METRES = 32;
 
 /**
  * The lenses, in the order they are built (see `warp.ts` and the README).

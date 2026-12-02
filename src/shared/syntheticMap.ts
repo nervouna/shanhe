@@ -11,6 +11,7 @@
  * run along some rows.
  */
 
+import { HEIGHTMAP_ENCODING } from './heightCodec.ts';
 import { hexDistance, hexIndex, hexNeighbor, hexNeighbors, oppositeDirection } from './hex.ts';
 import type { Offset } from './hex.ts';
 import {
@@ -284,6 +285,7 @@ export function createSyntheticMap(options: SyntheticMapOptions = {}): MapData {
     ],
     heightmap: {
       file: 'synthetic.height.bin',
+      encoding: HEIGHTMAP_ENCODING,
       width: width * 4 + 1,
       height: height * 4 + 1,
       metresPerUnit: 0.25,

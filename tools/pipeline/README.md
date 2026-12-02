@@ -23,6 +23,7 @@ The datasets and their licences are in [DATA.md](DATA.md). The run is determinis
 | `sources.ts` | Natural Earth layers drawn onto rasters of the source plane |
 | `etopo.ts`, `koppen.ts`, `shapefile.ts`, `zip.ts`, `fetch.ts` | Readers and the download cache |
 | `build.ts` | The pipeline |
+| `heightFile.ts` | How an elevation becomes a stored sample, and packing and unpacking the heightmap file |
 | `validate.ts`, `check.ts`, `loadMap.ts` | The checks, `pipeline:check`, reading `public/data/` |
 | `hexEdges.ts` | Hex corners and edges as integers, for rivers |
 | `debugImage.ts` | The debug pictures |
@@ -99,10 +100,10 @@ Natural Earth river and lake centre lines up to `scalerank` 6 are sent to the ma
 - **Strategic resources** (horses, iron, coal, oil, rare earths) are placed at the real regions listed in `features.ts`, on the nearest free hex within 3, preferably in the same polity.
 - **Luxuries**: each nation's specialty and each wasteland region's luxury gets 1 to 4 hexes inside its territory, chosen by a fixed pseudo-random order and kept apart.
 - **Off-map ports**: each port of `features.ts` is put on the off-map hex bordering the play area that is nearest to its place. Land ports sit on off-map land next to playable land, sea exits on the outermost ring next to the sea of the play area.
-- **Heightmap**: 2048 samples per row, `Uint16` little-endian, 0.5 m per unit from −11000 m, covering the whole grid.
+- **Heightmap**: 2048 samples per row of 16 bits, 2 m per unit from −11000 m, covering the whole grid. An elevation is put on a grid of half metres, which is as fine as the elevation model is interpolated, and then stored in steps of 2 m; the sea floor below −96 m, which is seen through deep water only, in steps of 32 m. Sea level is stored exactly and rounding never moves a sample across it. The file holds the samples packed (`heightFile.ts`, in the form of `src/shared/heightCodec.ts`): each as its difference from what its neighbours predict, compressed with raw DEFLATE, about a third of the raw samples. Unpacking gives back every stored sample exactly.
 
 ## Checks
 
-`validate.ts` holds the rules and `pipeline:check` runs them on the committed files: 50 nations, 10 city-states, 4 wasteland regions; sizes; playable land between 6000 and 8000 hexes; every zone in one piece around a site it owns; one capital zone per nation and city-state; every hex classified consistently; at least 40 rivers; ports present; file sizes.
+`validate.ts` holds the rules and `pipeline:check` runs them on the committed files: 50 nations, 10 city-states, 4 wasteland regions; sizes; playable land between 6000 and 8000 hexes; every zone in one piece around a site it owns; one capital zone per nation and city-state; every hex classified consistently; at least 40 rivers; ports present; and for the heightmap file: that it unpacks to the samples the map describes, that they are samples the pipeline stores (the deep sea floor on its steps, the extremes where the Mariana Trench and the Himalaya are), and that `public/data` stays under 4.3 MB, so that the whole download of the page stays under 6 MB.
 
 "Playable land" is the land of the 64 polities: what nations and city-states own at the start plus the wasteland, which is part of the play area but owned by nobody. The totals line prints both parts.

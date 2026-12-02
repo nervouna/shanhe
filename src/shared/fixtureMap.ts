@@ -17,6 +17,7 @@
  * no relief.
  */
 
+import { HEIGHTMAP_ENCODING } from './heightCodec.ts';
 import { hexDistance, hexIndex, hexNeighbor, hexNeighbors, oppositeDirection } from './hex.ts';
 import type { Offset } from './hex.ts';
 import {
@@ -338,6 +339,7 @@ export function createFixtureMap(): MapData {
     ],
     heightmap: {
       file: 'fixture.height.bin',
+      encoding: HEIGHTMAP_ENCODING,
       width: WIDTH * 4 + 1,
       height: HEIGHT * 4 + 1,
       metresPerUnit: 0.25,

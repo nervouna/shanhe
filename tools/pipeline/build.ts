@@ -21,6 +21,7 @@ import {
   oppositeDirection,
   worldToHex,
 } from '../../src/shared/hex.ts';
+import { HEIGHTMAP_ENCODING } from '../../src/shared/heightCodec.ts';
 import type { Offset } from '../../src/shared/hex.ts';
 import {
   Feature,
@@ -51,6 +52,7 @@ import {
   LENSES,
 } from './config.ts';
 import { writeDebugImages } from './debugImage.ts';
+import { heightSample, packHeightmap } from './heightFile.ts';
 import { ensureEtopo, loadEtopo, sampleElevation } from './etopo.ts';
 import { PORTS, STRATEGIC_RESOURCES, VOLCANOES } from './features.ts';
 import { ensureFile } from './fetch.ts';
@@ -815,16 +817,13 @@ async function main(): Promise<void> {
   const heightRows = Math.round(
     ((world.maxZ - world.minZ) / (world.maxX - world.minX)) * (heightWidth - 1) + 1,
   );
-  const heights = new Uint8Array(heightWidth * heightRows * 2);
-  const heightView = new DataView(heights.buffer);
+  const heights = new Uint16Array(heightWidth * heightRows);
   for (let j = 0; j < heightRows; j++) {
     const z = (world.minZ + (j / (heightRows - 1)) * (world.maxZ - world.minZ)) * KM_PER_WORLD_UNIT;
     for (let i = 0; i < heightWidth; i++) {
       const x = (world.minX + (i / (heightWidth - 1)) * (world.maxX - world.minX)) * KM_PER_WORLD_UNIT;
       mapping.mapToLonLat(x, z, lonLat);
-      const metres = sampleElevation(etopo, lonLat.lon, lonLat.lat);
-      const value = Math.round((metres - HEIGHTMAP_BASE_METRES) / HEIGHTMAP_METRES_PER_UNIT);
-      heightView.setUint16((j * heightWidth + i) * 2, Math.max(0, Math.min(65535, value)), true);
+      heights[j * heightWidth + i] = heightSample(sampleElevation(etopo, lonLat.lon, lonLat.lat));
     }
   }
 
@@ -847,6 +846,7 @@ async function main(): Promise<void> {
     offMapPorts,
     heightmap: {
       file: 'map.height.bin',
+      encoding: HEIGHTMAP_ENCODING,
       width: heightWidth,
       height: heightRows,
       metresPerUnit: HEIGHTMAP_METRES_PER_UNIT,
@@ -930,7 +930,7 @@ async function main(): Promise<void> {
   const { json, buffers } = serializeMapData(map, 'map');
   writeFileSync(join(OUT_DIR, 'map.json'), `${json}\n`);
   for (const [file, bytes] of Object.entries(buffers)) writeFileSync(join(OUT_DIR, file), bytes);
-  writeFileSync(join(OUT_DIR, map.heightmap.file), heights);
+  writeFileSync(join(OUT_DIR, map.heightmap.file), packHeightmap(heights, heightWidth, heightRows));
   step(`wrote ${Object.keys(buffers).length + 2} files to public/data`);
 }
 

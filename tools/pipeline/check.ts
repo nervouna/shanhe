@@ -4,24 +4,18 @@
  */
 
 import { loadMap } from './loadMap.ts';
-import { RULES, formatReport, validateMap } from './validate.ts';
+import { RULES, formatReport, validateHeightmap, validateMap } from './validate.ts';
 
-const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
-
-const { map, heightmapBytes, totalBytes } = loadMap();
+// loading the map unpacks the heightmap file: a file in another form, or with other samples than described, fails here
+const { map, heightmap, heightmapBytes, totalBytes } = loadMap();
 const report = validateMap(map);
-const errors = [...report.errors];
-
-const expectedBytes = map.heightmap.width * map.heightmap.height * 2;
-if (heightmapBytes !== expectedBytes) {
-  errors.push(`heightmap file has ${heightmapBytes} bytes, expected ${expectedBytes}`);
-}
-if (totalBytes > MAX_TOTAL_BYTES) errors.push(`public/data holds ${totalBytes} bytes, over 25 MB`);
+const errors = [...report.errors, ...validateHeightmap(map, heightmap, heightmapBytes, totalBytes)];
 
 console.log(formatReport(report));
 console.log(
   `grid ${map.width} x ${map.height}, heightmap ${map.heightmap.width} x ${map.heightmap.height} ` +
-    `(at most ${RULES.maxHeightmapWidth} wide), public/data ${(totalBytes / 1024 / 1024).toFixed(1)} MB`,
+    `(at most ${RULES.maxHeightmapWidth} wide) in ${(heightmapBytes / 1e6).toFixed(2)} MB, ` +
+    `public/data ${(totalBytes / 1e6).toFixed(2)} MB (at most ${(RULES.maxDataBytes / 1e6).toFixed(1)} MB)`,
 );
 const smallest = [...report.rows].sort((a, b) => a.hexes - b.hexes).slice(0, 5);
 console.log(`smallest: ${smallest.map((r) => `${r.nameZh} ${r.nameEn} ${r.hexes}`).join(', ')}`);
