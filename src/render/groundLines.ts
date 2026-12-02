@@ -57,9 +57,10 @@ export interface GroundLines {
    * Replaces the roads: hex index to 1 (road) or 2 (railway). A stretch of
    * road that runs as before keeps its vertices.
    *
+   * @param hubs the hexes of the cities: where road hexes lie side by side, the roads drawn run out from them.
    * @returns the stretches laid on the ground in this call.
    */
-  setRoads(roads: ReadonlyMap<number, number>): number;
+  setRoads(roads: ReadonlyMap<number, number>, hubs?: ReadonlySet<number>): number;
   /**
    * Replaces the trade routes; a route that runs as before keeps its vertices.
    *
@@ -81,6 +82,8 @@ const ROUTE_HALF = 0.034;
 const RIVER_LIFT = 0.02;
 const ROAD_LIFT = 0.028;
 const ROUTE_LIFT = 0.042;
+/** How much higher a line floats per unit of distance from the camera: far ground is drawn with a coarser mesh. */
+export const LINE_FLOAT = 0.0035;
 /** Distance between two points of a line, so that it follows the relief. */
 const SPACING = 0.1;
 
@@ -195,7 +198,7 @@ export function createGroundLines(surface: Surface, u: MapUniforms): GroundLines
       vec3(
         outward.x.mul(u.borderExtra).mul(share),
         // and floats higher: far ground is drawn with a coarser mesh, which would bury a line laid close on it
-        u.borderExtra.mul(0.3).add(cameraPosition.sub(positionLocal).length().mul(0.0035)),
+        u.borderExtra.mul(0.3).add(cameraPosition.sub(positionLocal).length().mul(LINE_FLOAT)),
         outward.y.mul(u.borderExtra).mul(share),
       ),
     );
@@ -333,8 +336,8 @@ export function createGroundLines(surface: Surface, u: MapUniforms): GroundLines
     get builds() {
       return roadPieces.builds + routePieces.builds;
     },
-    setRoads(next) {
-      const courses = roadCourses(map, next);
+    setRoads(next, hubs) {
+      const courses = roadCourses(map, next, hubs);
       const { built, removed } = roadPieces.update(courses);
       if (built.length === 0 && removed.length === 0) return 0;
       counts.roads = show(roads, piecesOf(courses, roadId, roadPieces));

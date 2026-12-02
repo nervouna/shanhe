@@ -12,6 +12,7 @@ import {
   resampleCourse,
   riverCourses,
   roadCourses,
+  roadLinks,
   smoothCourse,
   splineCourse,
 } from './ribbon.ts';
@@ -391,5 +392,121 @@ describe('roads and routes', () => {
     // `along` grows from the start to the end: the dots of a route run along it
     for (let v = 2; v < ribbon.along.length; v += 2) expect(ribbon.along[v]!).toBeGreaterThan(ribbon.along[v - 2]!);
     expect(pathCourse(map, [5]).points).toHaveLength(1);
+  });
+});
+
+describe('roadLinks', () => {
+  const map = createFlatMap({ width: 14, height: 12, metres: 10 });
+  const index = (col: number, row: number): number => row * map.width + col;
+  const neighboursOf = (hex: number): number[] => {
+    const at = indexToOffset(hex, map.width);
+    const out: number[] = [];
+    for (let d = 0; d < 6; d++) {
+      const n = hexNeighbor(at, d);
+      if (n.col >= 0 && n.col < map.width && n.row >= 0 && n.row < map.height) out.push(index(n.col, n.row));
+    }
+    return out;
+  };
+  /** A hex and everything within `radius` steps of it. */
+  const blob = (centre: number, radius: number): Set<number> => {
+    const hexes = new Set([centre]);
+    for (let step = 0; step < radius; step++) for (const hex of [...hexes]) for (const n of neighboursOf(hex)) hexes.add(n);
+    return hexes;
+  };
+  const pairs = (links: ReadonlySet<string>): [number, number][] => [...links].map((key) => key.split(':').map(Number) as [number, number]);
+  /** Whether every hex can be reached from the first over the links. */
+  const connected = (hexes: ReadonlySet<number>, links: ReadonlySet<string>): boolean => {
+    const reached = new Set([[...hexes][0] as number]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const [a, b] of pairs(links)) {
+        if (reached.has(a) !== reached.has(b)) {
+          reached.add(a);
+          reached.add(b);
+          grew = true;
+        }
+      }
+    }
+    return reached.size === hexes.size;
+  };
+  /** Triangles of three hexes whose three joins are all drawn. */
+  const triangles = (hexes: ReadonlySet<number>, links: ReadonlySet<string>): number => {
+    const has = (a: number, b: number): boolean => links.has(a < b ? `${a}:${b}` : `${b}:${a}`);
+    let count = 0;
+    for (const a of hexes) for (const b of neighboursOf(a)) for (const c of neighboursOf(b)) if (a < b && b < c && has(a, b) && has(b, c) && has(a, c)) count++;
+    return count;
+  };
+
+  it('draws every join of a road that is a line of hexes', () => {
+    const hexes = new Set([index(2, 3), index(3, 3), index(4, 3), index(5, 3)]);
+    expect(roadLinks(map, hexes).size).toBe(3);
+    expect(roadLinks(map, hexes, new Set([index(4, 3)])).size).toBe(3);
+  });
+
+  it('draws a tree and no lattice where road hexes lie side by side around a city', () => {
+    const city = index(6, 5);
+    for (const radius of [1, 2, 3]) {
+      const hexes = blob(city, radius);
+      const links = roadLinks(map, hexes, new Set([city]));
+      // a tree: one join fewer than hexes, all of them reached, and not one triangle
+      expect(links.size).toBe(hexes.size - 1);
+      expect(connected(hexes, links)).toBe(true);
+      expect(triangles(hexes, links)).toBe(0);
+      // every hex around the city is joined to it directly: the roads run out from the city
+      for (const n of neighboursOf(city)) expect(links.has(n < city ? `${n}:${city}` : `${city}:${n}`)).toBe(true);
+      // far fewer joins than between all neighbours
+      let all = 0;
+      for (const hex of hexes) for (const n of neighboursOf(hex)) if (n > hex && hexes.has(n)) all++;
+      if (radius > 1) expect(links.size).toBeLessThan(all * 0.6);
+    }
+  });
+
+  it('runs straight on from the city where it can', () => {
+    const city = index(6, 5);
+    const links = roadLinks(map, blob(city, 3), new Set([city]));
+    // due east and due west of the city the road is one straight line of three joins
+    for (const side of [1, -1]) {
+      for (let step = 0; step < 3; step++) {
+        const a = index(6 + side * step, 5);
+        const b = index(6 + side * (step + 1), 5);
+        expect(links.has(a < b ? `${a}:${b}` : `${b}:${a}`)).toBe(true);
+      }
+    }
+  });
+
+  it('joins the trees of two cities once where they meet', () => {
+    const first = index(4, 5);
+    const second = index(8, 5);
+    const hexes = new Set([...blob(first, 2), ...blob(second, 2)]);
+    const links = roadLinks(map, hexes, new Set([first, second]));
+    expect(connected(hexes, links)).toBe(true);
+    // two trees and one join between them
+    expect(links.size).toBe(hexes.size - 1);
+    expect(triangles(hexes, links)).toBe(0);
+  });
+
+  it('keeps a ring road whole, and a road without a city', () => {
+    const middle = index(6, 5);
+    const ring = new Set(neighboursOf(middle));
+    expect(roadLinks(map, ring).size).toBe(6);
+    const hexes = blob(middle, 2);
+    const links = roadLinks(map, hexes);
+    expect(links.size).toBe(hexes.size - 1);
+    expect(connected(hexes, links)).toBe(true);
+  });
+
+  it('is what the road courses are drawn from', () => {
+    const city = index(6, 5);
+    const hexes = blob(city, 2);
+    const roads = new Map<number, number>([...hexes].map((hex) => [hex, 1]));
+    const joins = (courses: readonly { course: Course }[]): number => courses.reduce((sum, { course }) => sum + course.points.length - 1, 0);
+    const drawn = roadCourses(map, roads, new Set([city]));
+    expect(joins(drawn)).toBe(hexes.size - 1);
+    // a railway through the city, of three hexes in a row, is drawn as a railway
+    roads.set(index(5, 5), 2).set(city, 2).set(index(7, 5), 2);
+    const withRail = roadCourses(map, roads, new Set([city]));
+    expect(joins(withRail.filter((course) => course.level === 2))).toBe(2);
+    expect(joins(withRail)).toBe(hexes.size - 1);
   });
 });

@@ -8,8 +8,7 @@ import { hexNeighbor, hexToWorld, indexToOffset, worldToHex } from '../shared/he
 import type { HexLayout } from '../shared/hex.ts';
 
 /** A straight strip of ground inside a territory that a name can be written on. */
-export interface NamePlacement {
-  readonly polity: number;
+export interface NameStrip {
   /** Middle of the strip. */
   readonly x: number;
   readonly z: number;
@@ -22,9 +21,27 @@ export interface NamePlacement {
   readonly length: number;
   /** Room across the writing, inside the territory. */
   readonly height: number;
+}
+
+/** Where the name of a polity goes: the best strip of its territory, and where else it can go. */
+export interface NamePlacement extends NameStrip {
+  readonly polity: number;
   /** Hexes of the piece the name stands in. */
   readonly hexes: number;
+  /** The rectangle around the middles of the hexes of that piece. */
+  readonly bounds: { readonly minX: number; readonly maxX: number; readonly minZ: number; readonly maxZ: number };
+  /** Whether a point of the ground belongs to another polity: a name beside its territory keeps off such ground. */
+  foreign(x: number, z: number): boolean;
+  /**
+   * Other strips inside the same piece of territory, for a view in which
+   * the best one is taken by pieces or cities: spread over the piece, the
+   * roomier ones first. Worked out when first asked for.
+   */
+  alternates(): readonly NameStrip[];
 }
+
+/** At most this many other strips per territory. */
+const MAX_ALTERNATES = 28;
 
 /** Names are never tilted more than this, so they stay easy to read. */
 export const MAX_NAME_ANGLE = (50 * Math.PI) / 180;
@@ -75,8 +92,7 @@ export function placePoliticalNames(
     return inside(hex.col, hex.row) && piece[hex.row * width + hex.col] === id;
   };
   /** How far one can go from a point in a direction without leaving the piece. */
-  const reach = (id: number, x: number, z: number, dx: number, dz: number, limit: number): number => {
-    const step = layout.size * 0.25;
+  const reach = (id: number, x: number, z: number, dx: number, dz: number, limit: number, step: number): number => {
     let distance = 0;
     while (distance < limit && memberAt(id, x + dx * (distance + step), z + dz * (distance + step))) distance += step;
     return distance;
@@ -139,8 +155,6 @@ export function placePoliticalNames(
       angle = 0.5 * Math.atan2(2 * xz, xx - zz);
       angle = Math.min(Math.max(angle, -MAX_NAME_ANGLE), MAX_NAME_ANGLE);
     }
-    const dx = Math.cos(angle);
-    const dz = Math.sin(angle);
 
     // the anchor: the deepest hex, the nearest to the centroid among equals
     let anchor = hexes[0] as number;
@@ -156,36 +170,77 @@ export function placePoliticalNames(
         anchorDistance = distance;
       }
     });
-    const at = hexToWorld(indexToOffset(anchor, width), layout);
     const limit = (width + height) * layout.size * 2;
 
-    // the strip through the anchor, re-centred on its middle
-    const forward = reach(id, at.x, at.z, dx, dz, limit);
-    const backward = reach(id, at.x, at.z, -dx, -dz, limit);
-    const length = Math.max(forward + backward, layout.size);
-    const x = at.x + (dx * (forward - backward)) / 2;
-    const z = at.z + (dz * (forward - backward)) / 2;
-
-    // room across the writing, at the middle and towards both ends
-    let room = Infinity;
-    for (const along of [-0.3, 0, 0.3]) {
-      const px = x + dx * along * length;
-      const pz = z + dz * along * length;
-      if (!memberAt(id, px, pz)) {
-        room = 0;
-        continue;
+    /** The strip through a point of the piece in a direction, re-centred on its middle. */
+    const stripThrough = (at: { x: number; z: number }, along: number, step: number): NameStrip => {
+      const sx = Math.cos(along);
+      const sz = Math.sin(along);
+      const forward = reach(id, at.x, at.z, sx, sz, limit, step);
+      const backward = reach(id, at.x, at.z, -sx, -sz, limit, step);
+      const length = Math.max(forward + backward, layout.size);
+      const x = at.x + (sx * (forward - backward)) / 2;
+      const z = at.z + (sz * (forward - backward)) / 2;
+      // room across the writing, at the middle and towards both ends
+      let room = Infinity;
+      for (const share of [-0.3, 0, 0.3]) {
+        const px = x + sx * share * length;
+        const pz = z + sz * share * length;
+        if (!memberAt(id, px, pz)) {
+          room = 0;
+          continue;
+        }
+        room = Math.min(room, reach(id, px, pz, -sz, sx, limit, step), reach(id, px, pz, sz, -sx, limit, step));
       }
-      room = Math.min(room, reach(id, px, pz, -dz, dx, limit), reach(id, px, pz, dz, -dx, limit));
+      return { x, z, angle: along, length, height: Math.max(room * 2, layout.size) };
+    };
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const p of points) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.z);
+      maxZ = Math.max(maxZ, p.z);
     }
-    placements.push({
-      polity,
-      x,
-      z,
-      angle,
-      length,
-      height: Math.max(room * 2, layout.size),
-      hexes: hexes.length,
-    });
+
+    const best = stripThrough(hexToWorld(indexToOffset(anchor, width), layout), angle, layout.size * 0.25);
+    const depths = hexes.map((index) => depth[index] as number);
+    let others: NameStrip[] | null = null;
+    const alternates = (): readonly NameStrip[] => {
+      if (others !== null) return others;
+      // anchors spread over the piece: the deepest hexes first, each a good way from those taken before
+      // (in a small piece every hex is one)
+      const spacing = Math.max(1.01, 0.34 * Math.sqrt(hexes.length)) * layout.size;
+      const order = hexes.map((_, k) => k).sort((a, b) => (depths[b] as number) - (depths[a] as number) || a - b);
+      const anchors: { x: number; z: number }[] = [{ x: best.x, z: best.z }];
+      const found: NameStrip[] = [];
+      for (const k of order) {
+        if (found.length >= MAX_ALTERNATES) break;
+        const p = points[k] as { x: number; z: number };
+        if (anchors.some((a) => Math.hypot(a.x - p.x, a.z - p.z) < spacing)) continue;
+        anchors.push(p);
+        found.push(stripThrough(p, angle, layout.size * 0.5));
+        // a tilted name takes more room on a crowded board: the level strip through the same place too
+        if (angle !== 0 && found.length < MAX_ALTERNATES) found.push(stripThrough(p, 0, layout.size * 0.5));
+      }
+      if (angle !== 0) found.push(stripThrough({ x: best.x, z: best.z }, 0, layout.size * 0.5));
+      // the roomier strips first; among equals the nearer to the best one
+      const roomOf = (strip: NameStrip): number => Math.min(strip.height, strip.length / 3);
+      others = found.sort(
+        (a, b) => roomOf(b) - roomOf(a) || Math.hypot(a.x - best.x, a.z - best.z) - Math.hypot(b.x - best.x, b.z - best.z),
+      );
+      return others;
+    };
+    const foreign = (x: number, z: number): boolean => {
+      const hex = worldToHex({ x, z }, layout);
+      if (!inside(hex.col, hex.row)) return false;
+      const other = owner[hex.row * width + hex.col] as number;
+      return other >= 0 && other !== polity;
+    };
+    placements.push({ ...best, polity, hexes: hexes.length, bounds: { minX, maxX, minZ, maxZ }, foreign, alternates });
   }
   return placements;
 }
@@ -196,7 +251,7 @@ export function placePoliticalNames(
  * @param aspect width of the written name divided by its height.
  * @returns the width and height on the ground.
  */
-export function fitName(placement: NamePlacement, aspect: number): { width: number; height: number } {
+export function fitName(placement: NameStrip, aspect: number): { width: number; height: number } {
   const height = Math.min(placement.height * 0.7, (placement.length * 0.82) / aspect);
   return { width: height * aspect, height };
 }

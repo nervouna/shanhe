@@ -137,6 +137,8 @@ export function labelRectAt(around: ScreenRect, width: number, height: number, s
  *
  * @param around what the label names, on screen: the city together with the piece before its gate.
  * @param characters the squares that hold the characters of the pieces in view.
+ * @param buildings what the cities in view cover on screen: the label keeps off the houses of other cities too.
+ * @param own the entry of `buildings` that is the city's own.
  * @returns the label's rectangle and its side, or `null`.
  */
 export function placeCityLabel(
@@ -145,6 +147,8 @@ export function placeCityLabel(
   height: number,
   characters: readonly ScreenRect[],
   gap = 3,
+  buildings: readonly ScreenRect[] = [],
+  own?: ScreenRect,
 ): { readonly rect: ScreenRect; readonly side: LabelSide } | null {
   for (const side of LABEL_SIDES) {
     const rect = labelRectAt(around, width, height, side, gap);
@@ -154,6 +158,10 @@ export function placeCityLabel(
         free = false;
         break;
       }
+    }
+    for (let i = 0; free && i < buildings.length; i++) {
+      const building = buildings[i] as ScreenRect;
+      if (building !== own && rectsOverlap(rect, building)) free = false;
     }
     if (free) return { rect, side };
   }
@@ -195,6 +203,7 @@ export function discRect(
   project: ProjectPoint,
   disc: { readonly x: number; readonly y: number; readonly z: number; readonly radius: number; /** Its radius from north to south, if that differs. */ readonly radiusZ?: number },
   height = 0,
+  points = 8,
 ): ScreenRect | null {
   const radiusZ = disc.radiusZ ?? disc.radius;
   let minX = Infinity;
@@ -210,11 +219,43 @@ export function discRect(
     maxY = Math.max(maxY, at.y);
     return true;
   };
-  for (let k = 0; k < 8; k++) {
-    const angle = (k / 8) * Math.PI * 2;
+  for (let k = 0; k < points; k++) {
+    const angle = (k / points) * Math.PI * 2;
     if (!take(disc.x + Math.cos(angle) * disc.radius, disc.y, disc.z + Math.sin(angle) * radiusZ)) return null;
   }
   if (height > 0 && !take(disc.x, disc.y + height, disc.z)) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * The rectangle on screen around a whole piece as drawn, from its foot to
+ * its top face, the count of a stack included (it lies on the face).
+ *
+ * @param top the middle of the top face, the radius and the height of the piece, in world units.
+ */
+export function pieceRect(
+  project: ProjectPoint,
+  top: { readonly x: number; readonly y: number; readonly z: number; readonly radius: number; readonly height: number },
+): ScreenRect | null {
+  const face = discRect(project, top, 0, 16);
+  if (face === null) return null;
+  return unionRect(face, discRect(project, { ...top, y: top.y - top.height }, 0, 16));
+}
+
+/** The rectangle on screen around a square that lies level, of half side `half` around a point. */
+export function squareRect(project: ProjectPoint, x: number, y: number, z: number, half: number): ScreenRect | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+    const at = project(x + a * half, y, z + b * half);
+    if (at === null) return null;
+    minX = Math.min(minX, at.x);
+    maxX = Math.max(maxX, at.x);
+    minY = Math.min(minY, at.y);
+    maxY = Math.max(maxY, at.y);
+  }
   return { minX, minY, maxX, maxY };
 }
 

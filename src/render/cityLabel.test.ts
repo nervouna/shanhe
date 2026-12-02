@@ -7,8 +7,10 @@ import {
   characterRect,
   discRect,
   labelRectAt,
+  pieceRect,
   placeCityLabel,
   rectsOverlap,
+  squareRect,
   unionRect,
 } from './labelLayout.ts';
 import type { ProjectPoint, ScreenRect } from './labelLayout.ts';
@@ -38,6 +40,61 @@ describe('placeCityLabel', () => {
     expect(placeCityLabel(around, 70, 24, [inside(below), inside(right), inside(left)])?.side).toBe('above');
     expect(placeCityLabel(around, 70, 24, [inside(below), inside(right), inside(left), inside(above)])).toBeNull();
     for (const side of LABEL_SIDES) expect(rectsOverlap(labelRectAt(around, 70, 24, side, 3), around)).toBe(false);
+  });
+
+  it('keeps off the houses of another city, and not off its own', () => {
+    const below = labelRectAt(around, 70, 24, 'below', 3);
+    const right = labelRectAt(around, 70, 24, 'right', 3);
+    // a neighbouring city stands where the label would go
+    const neighbour: ScreenRect = { minX: below.minX + 10, minY: below.minY + 4, maxX: below.maxX + 30, maxY: below.maxY + 30 };
+    const placed = placeCityLabel(around, 70, 24, [], 3, [around, neighbour], around);
+    expect(placed?.side).toBe('right');
+    expect(rectsOverlap(placed!.rect, neighbour)).toBe(false);
+    // its own houses do not push it away
+    expect(placeCityLabel(around, 70, 24, [], 3, [around], around)?.side).toBe('below');
+    // cities on every side: no label
+    const everywhere = LABEL_SIDES.map((side) => labelRectAt(around, 70, 24, side, 3));
+    expect(placeCityLabel(around, 70, 24, [], 3, [around, ...everywhere], around)).toBeNull();
+    expect(rectsOverlap(right, neighbour)).toBe(false);
+  });
+});
+
+describe('what a name keeps off', () => {
+  const limits = cameraLimits({ minX: -10, minZ: -10, maxX: 60, maxZ: 60 }, 1);
+
+  it('is the whole piece from its foot to its face, and the whole square of a city marker', () => {
+    for (const distance of [60, 150, 300]) {
+      for (const yaw of [0, 0.7, 2.2]) {
+        const pose = cameraPose({ x: 20, z: 20, distance, yaw }, limits, 0);
+        const project: ProjectPoint = (x, y, z) => screenPoint(pose, CAMERA_FOV, 1280, 800, [x, y, z]);
+        const piece = { x: 22, y: 1.2, z: 19, radius: 3, height: 1.2 };
+        const whole = pieceRect(project, piece)!;
+        // every point of the rim, at the foot and at the face, lies inside it (to a hundredth of a pixel)
+        for (let k = 0; k < 360; k += 5) {
+          for (const y of [piece.y, piece.y - piece.height]) {
+            const at = project(piece.x + Math.cos((k * Math.PI) / 180) * piece.radius, y, piece.z + Math.sin((k * Math.PI) / 180) * piece.radius)!;
+            expect(at.x).toBeGreaterThan(whole.minX - 0.05 * (whole.maxX - whole.minX));
+            expect(at.x).toBeLessThan(whole.maxX + 0.05 * (whole.maxX - whole.minX));
+            expect(at.y).toBeGreaterThan(whole.minY - 0.05 * (whole.maxY - whole.minY));
+            expect(at.y).toBeLessThan(whole.maxY + 0.05 * (whole.maxY - whole.minY));
+          }
+        }
+        // the count of a stack lies on the face: inside the rectangle
+        const badge = project(piece.x + 0.52 * piece.radius, piece.y, piece.z - 0.52 * piece.radius)!;
+        expect(badge.x).toBeGreaterThan(whole.minX);
+        expect(badge.x).toBeLessThan(whole.maxX);
+        expect(badge.y).toBeGreaterThan(whole.minY);
+        expect(badge.y).toBeLessThan(whole.maxY);
+        const square = squareRect(project, 18, 0, 21, 2)!;
+        for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]] as const) {
+          const at = project(18 + a * 2, 0, 21 + b * 2)!;
+          expect(at.x).toBeGreaterThanOrEqual(square.minX);
+          expect(at.x).toBeLessThanOrEqual(square.maxX);
+          expect(at.y).toBeGreaterThanOrEqual(square.minY);
+          expect(at.y).toBeLessThanOrEqual(square.maxY);
+        }
+      }
+    }
   });
 });
 

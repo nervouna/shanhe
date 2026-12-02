@@ -22,6 +22,7 @@ import type { Language } from '../shared/i18n.ts';
 import { Feature, NO_ZONE, isWaterTerrain } from '../shared/mapData.ts';
 import type { MapData } from '../shared/mapData.ts';
 import type { RenderBackend } from '../shared/types.ts';
+import type { RenderTarget } from 'three/webgpu';
 import { createAnimator } from './animator.ts';
 import {
   CAMERA_FOV,
@@ -44,7 +45,7 @@ import type { GroundArea } from './keyed.ts';
 import { createEffects } from './effects.ts';
 import { createSurface, mapWorldRect, surfaceHeightAt, unitsPerMetre } from './heightField.ts';
 import { createGpuTimer } from './gpuTimer.ts';
-import { createGroundLines } from './groundLines.ts';
+import { LINE_FLOAT, createGroundLines } from './groundLines.ts';
 import { createHexRaster } from './hexRaster.ts';
 import { POLITICAL_NAMES_FROM, createLabels } from './labels.ts';
 import { streamedGroundDue } from './lightMath.ts';
@@ -215,7 +216,6 @@ export async function createRenderer(
           {
             name: language === 'zh' ? polity.nameZh : polity.nameEn,
             placement,
-            y: surfaceHeightAt(surface, placement.x, placement.z),
             // a region nobody rules is named, but quietly
             muted: polity.kind === 'wastelandRegion',
           },
@@ -330,7 +330,11 @@ export async function createRenderer(
     props.object.visible = (0.12 * layout.size) / perPixel >= MIN_HOUSE_PIXELS;
     // models near, markers far; and no piece ever smaller than a readable size
     cityView = cities.setView(state.distance, height, political);
-    pieces.setFit(steppedScale(pieceFit(state.distance, height, layout.size, political)));
+    // grown pieces float as high as the lines on the ground do at this distance, and a little higher
+    pieces.setFit(
+      steppedScale(pieceFit(state.distance, height, layout.size, political)),
+      LINE_FLOAT * state.distance * 1.2 + uniforms.borderExtra.value * 0.3,
+    );
     const update = terrain.update(camera.position, viewHeight, firstFrame ? Infinity : undefined);
     terrainBuilds = update.builds;
     const grown = vegetation.update(camera.position, firstFrame ? 64 : undefined);
@@ -366,6 +370,8 @@ export async function createRenderer(
       markers: pieces.markers,
       cityMarkerShare: cityView.markerShare,
       cityMarkerHalf: cityView.markerHalf,
+      hexSize: layout.size,
+      groundY,
     });
     postfx.update(state.distance, zoom, fullPixels);
     cloudLayer = clouds.update(zoom);
@@ -656,10 +662,11 @@ export async function createRenderer(
         shadowAreas.push(...showProps(improvements));
       }
       const roads = next.roads ?? NO_IMPROVEMENTS;
-      const roadKey = keyOfMap(roads);
+      // which joins of the roads are drawn depends on where the cities are
+      const roadKey = roads.size === 0 ? '' : `${keyOfMap(roads)}|${sitesKey}`;
       if (roadKey !== roadsKey) {
         roadsKey = roadKey;
-        groundLines.setRoads(roads);
+        groundLines.setRoads(roads, citySites);
       }
       const routes = next.routes ?? [];
       const routeKey = routes.length === 0 ? '' : JSON.stringify(routes.map((r) => [r.polity, r.sea, r.path]));
@@ -764,9 +771,41 @@ export async function createRenderer(
     getBoardLayout() {
       return {
         pieceScale: pieces.zoom,
-        markers: pieces.markers.map((m) => ({ unit: m.id, hex: m.hex, x: m.x, z: m.z, radius: m.radius, count: m.count })),
+        markers: pieces.markers.map((m) => ({
+          unit: m.id,
+          hex: m.hex,
+          polity: m.polity,
+          x: m.x,
+          z: m.z,
+          radius: m.radius,
+          count: m.count,
+          screen: labels.markerRects.get(m.id) ?? null,
+        })),
+        hiddenMarkers: pieces.hidden,
         cityLabels: [...labels.citySides].map(([hex, side]) => ({ hex, side })),
+        cities: [...labels.cityRects].map(([hex, screen]) => ({ hex, screen })),
+        names: labels.shownNames,
+        hiddenNames: labels.hiddenNames,
       };
+    },
+    async checkGlyphAtlas() {
+      const { texture, canvas, glyphs } = pieces.glyphAtlas;
+      const size = canvas.width;
+      // the texture itself, read through the call that reads a render target's
+      const onGpu = (await renderer.readRenderTargetPixelsAsync({ textures: [texture] } as unknown as RenderTarget, 0, 0, size, size)) as Uint8Array;
+      const drawn = canvas.getContext('2d')?.getImageData(0, 0, size, size).data;
+      if (drawn === undefined) throw new Error('2D canvas is not available');
+      // the canvas is flipped on upload, and the backends read rows in different orders: either way up counts
+      let upright = 0;
+      let flipped = 0;
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const value = onGpu[(y * size + x) * 4] as number;
+          if (Math.abs(value - (drawn[(y * size + x) * 4] as number)) > 8) upright++;
+          if (Math.abs(value - (drawn[((size - 1 - y) * size + x) * 4] as number)) > 8) flipped++;
+        }
+      }
+      return { glyphs, pixels: size * size, mismatched: Math.min(upright, flipped) };
     },
     getStats() {
       // an animation can start and end between two frames, and so can a scene be set

@@ -13,7 +13,7 @@ import { latitudeTerms, sinLatitudeAt, snowLineMetres } from './climate.ts';
 import { sampleHeight, unitsPerMetre } from './heightField.ts';
 import { releaseMesh } from './release.ts';
 import type { Surface } from './heightField.ts';
-import { cloudShade, mapUv, withFogOfWar } from './shaderLib.ts';
+import { cloudShade, mapUv, withFogOfWarPaled } from './shaderLib.ts';
 import type { MapUniforms } from './shaderLib.ts';
 import { castGroundShadow } from './shadowLayers.ts';
 import { TREE_FAMILY_COUNT, createTreePlacer } from './treePlacement.ts';
@@ -86,7 +86,7 @@ export function createVegetation(surface: Surface, u: MapUniforms): Vegetation {
   material.positionNode = positionLocal.sub(vec3(0, lift.mul(sunk), 0));
   const xz = positionLocal.xz;
   const lit = vec3(attribute('color', 'vec3')).mul(cloudShade(u, xz));
-  material.colorNode = withFogOfWar(lit, texture(u.textures.fog, mapUv(u, xz)).r);
+  material.colorNode = withFogOfWarPaled(lit, texture(u.textures.fog, mapUv(u, xz)).r);
   material.roughnessNode = float(0.86);
   material.metalness = 0;
 
