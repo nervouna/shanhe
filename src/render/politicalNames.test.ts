@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { worldToHex } from '../shared/hex.ts';
 import type { HexLayout } from '../shared/hex.ts';
-import { MAX_NAME_ANGLE, fitName, placePoliticalNames } from './politicalNames.ts';
+import { MAX_NAME_ANGLE, fitName, hexagonToRect, placePoliticalNames } from './politicalNames.ts';
 import type { NamePlacement } from './politicalNames.ts';
 
 const layout: HexLayout = { size: 1, originX: 0, originZ: 0 };
@@ -176,5 +176,101 @@ describe('the other strips of a territory', () => {
     expect(placement.foreign(11.5 * Math.sqrt(3), 6 * 1.5)).toBe(true);
     expect(placement.foreign(1 * Math.sqrt(3), 6 * 1.5)).toBe(false);
     expect(placement.foreign(-50, -50)).toBe(false);
+  });
+
+  describe('on the ground', () => {
+    // polity 0 on columns 4 to 9 of rows 4 to 8, polity 3 east of it, nobody west of it
+    const owner = owners((col, row) => (col >= 4 && col < 10 && row >= 4 && row < 9 ? 0 : col >= 10 && col < 14 ? 3 : -1));
+    const [placement] = placePoliticalNames(WIDTH, HEIGHT, owner, layout) as [NamePlacement];
+    const SQRT3 = Math.sqrt(3);
+    const z = 6 * 1.5;
+    // in row 6: the flat east side of the hex of column 9, where polity 3 begins, and the flat west side of the hex of column 4
+    const border = 9 * SQRT3 + SQRT3 / 2;
+    const shore = 4 * SQRT3 - SQRT3 / 2;
+
+    it('tells its own hexes from the rest', () => {
+      expect(placement.own(6 * SQRT3, z)).toBe(true);
+      expect(placement.own(11 * SQRT3, z)).toBe(false);
+      expect(placement.own(1 * SQRT3, z)).toBe(false);
+      expect(placement.own(-50, -50)).toBe(false);
+    });
+
+    it('knows whether a rectangle keeps off the land of others, by the outlines of their hexes', () => {
+      expect(placement.clear(6 * SQRT3, z, 1, 0, 4, 1)).toBe(true);
+      // a tenth of a hex over the border, level and turned round
+      expect(placement.clear(border - 2 + 0.1, z, 1, 0, 4, 1)).toBe(false);
+      expect(placement.clear(border - 2 + 0.1, z, -1, 0, 4, 1)).toBe(false);
+      expect(placement.clear(border - 2 - 0.1, z, 1, 0, 4, 1)).toBe(true);
+      // rows 5 and 7 are shifted half a hex east: a name three rows high has more room there, but row 6 still ends at the border
+      expect(placement.clear(border - 0.5 + 0.1, z, 1, 0, 1, 3)).toBe(false);
+      // a tilted one reaches over with a corner
+      expect(placement.clear(border - 1.2, z, Math.cos(0.5), Math.sin(0.5), 4, 1)).toBe(false);
+      expect(placement.clear(border - 2.2, z, Math.cos(0.5), Math.sin(0.5), 4, 1)).toBe(true);
+      // open ground is nobody's
+      expect(placement.clear(shore - 3, z, 1, 0, 4, 1)).toBe(true);
+    });
+
+    it('keeps a margin to the land of others where one is asked for', () => {
+      // 0.36 short of the border
+      const x = border - 0.36 - 0.5;
+      expect(placement.clear(x, z, 1, 0, 1, 1)).toBe(true);
+      expect(placement.clear(x, z, 1, 0, 1, 1, 0.3)).toBe(true);
+      expect(placement.clear(x, z, 1, 0, 1, 1, 0.4)).toBe(false);
+    });
+
+    it('measures the gap from a rectangle to its own territory', () => {
+      const beside = (gap: number): number => placement.gap(shore - gap - 1, z, 1, 0, 2, 1, 1);
+      expect(beside(0.2)).toBeCloseTo(0.2, 9);
+      expect(beside(0.7)).toBeCloseTo(0.7, 9);
+      // touching or overlapping is no gap, and beyond the limit nothing is found
+      expect(beside(0)).toBeCloseTo(0, 9);
+      expect(beside(-0.5)).toBe(0);
+      expect(beside(1.5)).toBe(Infinity);
+      // off a corner of the territory the gap is measured to the corner of the hex
+      const corner = { x: 4 * SQRT3, z: 4 * 1.5 - 1 };
+      expect(placement.gap(corner.x, corner.z - 0.3 - 0.5, 1, 0, 0.2, 1, 2)).toBeCloseTo(0.3, 9);
+    });
+
+    it('offers hexes all over the piece, and the hexes of its shore', () => {
+      const anchors = placement.anchors();
+      expect(anchors).toHaveLength(30);
+      for (const anchor of anchors) expect(placement.own(anchor.x, anchor.z)).toBe(true);
+      expect(placement.anchors()).toBe(anchors);
+      const shoreHexes = placement.shore();
+      // the west side and the two ends, not the side along polity 3: the hexes of column 9 in rows 5 to 7 have no open ground by them
+      expect(shoreHexes.length).toBe(15);
+      for (const hex of shoreHexes) {
+        expect(placement.own(hex.x, hex.z)).toBe(true);
+        const { col, row } = worldToHex(hex, layout);
+        expect(col === 9 && row > 4 && row < 8).toBe(false);
+      }
+    });
+  });
+});
+
+describe('hexagonToRect', () => {
+  /** The corners of a hex of size 1 around a point, as x, y pairs. */
+  const hexagon = (x: number, y: number): number[] =>
+    [0, 1, 2, 3, 4, 5].flatMap((i) => {
+      const angle = (Math.PI / 180) * (60 * i + 30);
+      return [x + Math.cos(angle), y - Math.sin(angle)];
+    });
+
+  it('gives the gap between a hexagon and a rectangle that are apart', () => {
+    // side to side: the flat side of the hexagon faces the rectangle
+    expect(hexagonToRect(hexagon(5, 0), 1, 1)).toBeCloseTo(5 - Math.sqrt(3) / 2 - 1, 9);
+    // point to side
+    expect(hexagonToRect(hexagon(0, 3), 1, 1)).toBeCloseTo(1, 9);
+    // a corner of the rectangle to a slanted side of the hexagon
+    const diagonal = hexagonToRect(hexagon(2.5, 2.5), 1, 1);
+    expect(diagonal).toBeGreaterThan(0);
+    expect(diagonal).toBeLessThan(Math.hypot(1.5, 1.5) - Math.sqrt(3) / 2);
+  });
+
+  it('gives minus the depth where they reach into each other', () => {
+    expect(hexagonToRect(hexagon(0, 0), 0.1, 0.1)).toBeLessThan(0);
+    expect(hexagonToRect(hexagon(1 + Math.sqrt(3) / 2 - 0.25, 0), 1, 1)).toBeCloseTo(-0.25, 9);
+    // their rectangles overlap, they do not: the corner of the rectangle lies beyond a slanted side
+    expect(hexagonToRect(hexagon(1 + 0.8, 1 + 0.9), 1, 1)).toBeGreaterThan(0);
   });
 });

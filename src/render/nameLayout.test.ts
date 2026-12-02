@@ -10,6 +10,7 @@ import { pieceRect, rectsOverlap, squareRect } from './labelLayout.ts';
 import type { ProjectPoint, ScreenRect } from './labelLayout.ts';
 import {
   BESIDE_MAX_HEXES,
+  BESIDE_CLEAR,
   BESIDE_REACH,
   convexOverlap,
   cornersOf,
@@ -225,7 +226,7 @@ describe('placeName', () => {
     expect(site?.where).toBe('beside');
     expect(quadOverlapsRect(site!.quad, covered)).toBe(false);
     // not on the neighbour's land, and not nearer to it than half its height
-    expect(tiny.clear(site!.x, site!.z, site!.dx, site!.dz, site!.wide, site!.tall, site!.tall * BESIDE_REACH)).toBe(true);
+    expect(tiny.clear(site!.x, site!.z, site!.dx, site!.dz, site!.wide, site!.tall, site!.tall * BESIDE_CLEAR[1])).toBe(true);
     // and touching its territory: at most half its height away
     expect(tiny.gap(site!.x, site!.z, site!.dx, site!.dz, site!.wide, site!.tall, site!.tall)).toBeLessThanOrEqual(site!.tall * BESIDE_REACH);
   });

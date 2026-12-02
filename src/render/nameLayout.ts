@@ -224,12 +224,15 @@ export interface NameSizes {
 const SHRINK = 0.82;
 /** A territory of at most this many hexes may have its name beside it. */
 export const BESIDE_MAX_HEXES = 40;
-/**
- * A name beside its territory is at most this share of its own height away
- * from it, and the land of every other polity is at least as far from it:
- * it is nearer to its own land than to anyone else's.
- */
+/** A name beside its territory is at most this share of its own height away from it. */
 export const BESIDE_REACH = 0.5;
+/**
+ * How far such a name keeps from the land of every other polity, as a share
+ * of its height: as far as it may be from its own, so that it is nearer to
+ * its own land than to anyone else's; where no such place is free, a
+ * clear gap at least.
+ */
+export const BESIDE_CLEAR = [0.5, 0.2] as const;
 /** The gap a name beside its territory is given to the hex it stands by, as a share of its height. */
 const BESIDE_GAP = 0.12;
 /** Where a name goes beside a hex of the shore, in the order tried: below, right, left, above, then the corners. */
@@ -260,7 +263,8 @@ const TILTS = [0, (25 * Math.PI) / 180, (-25 * Math.PI) / 180, (50 * Math.PI) / 
  *    around hexes all over the territory, level on screen and tilted;
  * 2. beside a territory too small to hold its name (or of few hexes): level,
  *    by a hex of its shore, on sea or land nobody owns, at most half its
- *    height from the territory and at least as far from any other polity.
+ *    height from the territory, and as far from every other polity where
+ *    that can be had, else with a clear gap to it ({@link BESIDE_CLEAR}).
  *
  * `null` where none of them is free, or the territory is behind the camera:
  * the name is not written in this view.
@@ -274,7 +278,17 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
   if (centre === null) return null;
   const pixel = perPixel * centre.depth;
 
-  const written = (x: number, y: number, z: number, dx: number, dz: number, wide: number, tall: number, where: NameWhere): NameSite | null => {
+  const written = (
+    x: number,
+    y: number,
+    z: number,
+    dx: number,
+    dz: number,
+    wide: number,
+    tall: number,
+    where: NameWhere,
+    keepOff: number = BESIDE_CLEAR[1],
+  ): NameSite | null => {
     // the middle first: most places that are taken are taken there
     if (view.occupied !== undefined) {
       const middle = project(x, y, z);
@@ -295,7 +309,7 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
       if (!placement.clear(x, z, dx, dz, wide, tall)) return null;
     } else {
       const reach = tall * BESIDE_REACH;
-      if (!placement.clear(x, z, dx, dz, wide, tall, reach)) return null;
+      if (!placement.clear(x, z, dx, dz, wide, tall, tall * keepOff)) return null;
       if (!(placement.gap(x, z, dx, dz, wide, tall, reach) < reach * 0.98)) return null;
     }
     view.memory?.set(placement.polity, { x, z, dx, dz, tall, pixel, aspect, where });
@@ -382,16 +396,19 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
   const downX = -rightZ;
   const downZ = rightX;
   const shore = placement.shore();
-  for (const tall of heights) {
-    const wide = tall * aspect;
-    const sideways = view.hexSize * 0.87 + tall * BESIDE_GAP + wide / 2;
-    const lengthways = view.hexSize + tall * BESIDE_GAP + tall / 2;
-    for (const hex of shore) {
-      for (const [h, v] of BESIDE_PLACES) {
-        const x = hex.x + rightX * h * sideways + downX * v * lengthways;
-        const z = hex.z + rightZ * h * sideways + downZ * v * lengthways;
-        const site = siteAt(x, view.groundY(x, z), z, null, wide, tall, 'beside');
-        if (site !== null) return site;
+  for (const keepOff of BESIDE_CLEAR) {
+    for (const tall of heights) {
+      const wide = tall * aspect;
+      const sideways = view.hexSize * 0.87 + tall * BESIDE_GAP + wide / 2;
+      const lengthways = view.hexSize + tall * BESIDE_GAP + tall / 2;
+      for (const hex of shore) {
+        for (const [h, v] of BESIDE_PLACES) {
+          const x = hex.x + rightX * h * sideways + downX * v * lengthways;
+          const z = hex.z + rightZ * h * sideways + downZ * v * lengthways;
+          const y = view.groundY(x, z);
+          const site = written(x, y, z, rightX, rightZ, wide, tall, 'beside', keepOff);
+          if (site !== null) return site;
+        }
       }
     }
   }

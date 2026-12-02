@@ -553,3 +553,49 @@ test('the real map loads behind an indicator, from the packed heightmap and the 
   expect(requests.some((url) => url.endsWith('/data/map.height.bin'))).toBe(true);
   expect(errors).toEqual([]);
 });
+
+/** The colour of a pixel of the page, read from a screenshot: on WebGPU the canvas itself cannot be read back. */
+async function pixelAt(page: Page, x: number, y: number): Promise<number[]> {
+  const shot = await page.screenshot({ clip: { x, y, width: 2, height: 2 } });
+  return page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext('2d');
+    if (context === null) throw new Error('no 2d context');
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  }, shot.toString('base64'));
+}
+
+test('the table beside the map is the same dark wood in every quality tier, from the first frame on', async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto('/?map=fixture');
+  await waitForFrames(page, MIN_FRAMES);
+  // nothing of the interface over the picture
+  await page.addStyleTag({ content: '#ui { visibility: hidden !important; }' });
+  // from as far as the camera goes the map is narrower than the view: the table shows on both sides of it
+  await page.evaluate(() => {
+    const renderer = window.__shanhe?.render.renderer;
+    renderer?.setCamera({ ...renderer.getCamera(), distance: 1e6 }, true);
+  });
+  await drawFrames(page, 3);
+  const seen: [string, number[]][] = [['the first frames', await pixelAt(page, 6, 180)]];
+  // every change of tier draws the table anew: it once took on the haze of whatever view it was first drawn in
+  for (const quality of ['medium', 'low', 'auto', 'high', 'auto'] as const) {
+    await page.evaluate((tier) => window.__shanhe?.render.renderer.setQuality(tier), quality);
+    await drawFrames(page, 3);
+    seen.push([quality, await pixelAt(page, 6, 180)]);
+  }
+  const first = seen[0]?.[1] ?? [];
+  for (const [state, colour] of seen) {
+    // dark, not the pale blue of the haze
+    expect(Math.max(...colour), `${state}: ${colour.join(',')}`).toBeLessThan(90);
+    // and the same, within what tone mapping makes of it
+    colour.forEach((channel, i) => expect(Math.abs(channel - (first[i] ?? 0)), `${state}: ${colour.join(',')} against ${first.join(',')}`).toBeLessThanOrEqual(16));
+  }
+  expect(errors).toEqual([]);
+});
