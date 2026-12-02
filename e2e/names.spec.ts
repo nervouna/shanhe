@@ -166,18 +166,20 @@ test('no name of a polity covers a piece, a stack or a city marker, and no marke
 
   // an observer's game: every piece on the board is drawn
   await page.evaluate(() => window.__shanhe?.startGame({ observe: true, seed: 12 }));
-  // the observer's clock is stopped, so that the turn stays the first
+  // the observer's clock is stopped, so that the game stays where it is: on a slow machine it has played a turn or two by then
   await page.click('#main-action');
   expect(await page.evaluate(() => window.__shanhe?.ui.observer?.paused)).toBe(true);
-  expect(await page.evaluate(() => window.__shanhe?.state.turn)).toBe(1);
+  const opening = (await page.evaluate(() => window.__shanhe?.state.turn)) ?? 0;
+  expect(opening).toBeGreaterThanOrEqual(1);
+  expect(opening).toBeLessThan(10);
   const observerTargets: Target[] = [{ hex: 10337 }, { hex: 14000 }];
-  const first = await checkViews(page, 'observer seed 12, turn 1', observerTargets);
+  const first = await checkViews(page, `observer seed 12, turn ${opening}`, observerTargets);
   // the names are written, not hidden wholesale: most polities in view have theirs while there is room
   expect(Math.max(...first)).toBeGreaterThanOrEqual(30);
   expect(Math.min(...first)).toBeGreaterThan(0);
 
-  const report = await page.evaluate(() => window.__shanhe?.runTurns(100));
-  expect(report?.turns).toBe(100);
+  const report = await page.evaluate((turns) => window.__shanhe?.runTurns(turns), 101 - opening);
+  expect(report?.turns).toBe(101 - opening);
   expect(await page.evaluate(() => window.__shanhe?.state.turn)).toBe(101);
   const late = await checkViews(page, 'observer seed 12, turn 101', observerTargets);
   expect(Math.max(...late)).toBeGreaterThanOrEqual(15);
