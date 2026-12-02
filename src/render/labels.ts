@@ -39,7 +39,7 @@ import { CityTier } from './labelLayout.ts';
 import type { CityTierId, LabelBox, LabelSide, ScreenRect } from './labelLayout.ts';
 import { CAPITAL_MARKER_FACTOR } from './cityLayout.ts';
 import type { DrawnMarker } from './pieces.ts';
-import { layOutNames } from './nameLayout.ts';
+import { groundCorners, layOutNames, orderNames } from './nameLayout.ts';
 import type { NameWhere, RememberedName, ScreenPoint } from './nameLayout.ts';
 import type { NamePlacement } from './politicalNames.ts';
 
@@ -77,7 +77,10 @@ export interface ShownName {
   readonly polity: number;
   /** The corners of the name on screen, in CSS pixels, in order around it. */
   readonly corners: readonly ScreenPoint[];
-  /** On the best strip of its territory (`home`), on another one (`inside`), or beside the territory. */
+  /** The same corners on the ground, in world units, and the height of the name there. */
+  readonly ground: readonly { readonly x: number; readonly z: number }[];
+  readonly tall: number;
+  /** On its own territory, or beside it. */
   readonly where: NameWhere;
 }
 
@@ -98,7 +101,8 @@ export interface MarkerLabel {
 export interface Labels {
   readonly object: InstancedMesh;
   setCities(cities: readonly CityLabel[]): void;
-  setNames(names: readonly NameLabel[]): void;
+  /** @param first the polity whose name is placed before all others: the player's. */
+  setNames(names: readonly NameLabel[], first?: number): void;
   setMarkers(markers: readonly MarkerLabel[]): void;
   /**
    * Lays the labels out for a view. Does nothing if neither the view nor
@@ -402,10 +406,9 @@ export function createLabels(): Labels {
       if (next.some((label) => !slots.has(cityKey(label)))) atlasDirty = true;
       layoutDirty = true;
     },
-    setNames(next) {
-      // the larger territories choose their place first
+    setNames(next, first = -1) {
       nameMemory.clear();
-      names = next.slice().sort((a, b) => b.placement.hexes - a.placement.hexes || a.placement.polity - b.placement.polity);
+      names = orderNames(next, first);
       atlasDirty = true;
       layoutDirty = true;
     },
@@ -592,7 +595,7 @@ export function createLabels(): Labels {
         laidOut.sites.forEach((site, i) => {
           if (site === null) return;
           const { placement, slot } = requests[i] as (typeof requests)[number];
-          written.push({ polity: placement.polity, corners: site.quad.corners, where: site.where });
+          written.push({ polity: placement.polity, corners: site.quad.corners, ground: groundCorners(site), tall: site.tall, where: site.where });
           fixed.push({
             slot,
             opacity: alpha,

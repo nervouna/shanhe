@@ -30,8 +30,34 @@ export interface NamePlacement extends NameStrip {
   readonly hexes: number;
   /** The rectangle around the middles of the hexes of that piece. */
   readonly bounds: { readonly minX: number; readonly maxX: number; readonly minZ: number; readonly maxZ: number };
-  /** Whether a point of the ground belongs to another polity: a name beside its territory keeps off such ground. */
+  /** Whether a point of the ground belongs to another polity. */
   foreign(x: number, z: number): boolean;
+  /** Whether a point of the ground belongs to the polity itself, in whichever piece of its territory. */
+  own(x: number, z: number): boolean;
+  /**
+   * Whether a rectangle on the ground keeps off the land of every other
+   * polity: none of their hexes reaches into it, or comes nearer to it than
+   * `margin`. Exact: the outlines of the hexes are compared, not their middles.
+   *
+   * @param x middle of the rectangle.
+   * @param dx direction of its long side, a unit vector.
+   * @param wide its size along that direction; `tall` across it.
+   */
+  clear(x: number, z: number, dx: number, dz: number, wide: number, tall: number, margin?: number): boolean;
+  /** The gap between such a rectangle and the nearest hex of the polity itself: 0 where they touch or overlap, `Infinity` beyond `limit`. */
+  gap(x: number, z: number, dx: number, dz: number, wide: number, tall: number, limit: number): number;
+  /**
+   * Middles of hexes all over the piece, the deepest first: every hex of a
+   * small piece, a spread of them in a large one. For a name that found no
+   * room on any strip.
+   */
+  anchors(): readonly { readonly x: number; readonly z: number }[];
+  /**
+   * Middles of the hexes on the edge of the piece that have sea or land
+   * nobody owns next to them, the nearest to the best strip first: where a
+   * name can be written beside the territory.
+   */
+  shore(): readonly { readonly x: number; readonly z: number }[];
   /**
    * Other strips inside the same piece of territory, for a view in which
    * the best one is taken by pieces or cities: spread over the piece, the
@@ -42,6 +68,71 @@ export interface NamePlacement extends NameStrip {
 
 /** At most this many other strips per territory. */
 const MAX_ALTERNATES = 28;
+/** At most this many anchors all over a piece, and this many hexes of its shore. */
+const MAX_ANCHORS = 72;
+const MAX_SHORE = 40;
+
+const SQRT3 = Math.sqrt(3);
+/** The corners of a hex around its middle, in units of the hex size (as `hexCorners`). */
+const HEX_CORNERS: readonly (readonly [number, number])[] = [0, 1, 2, 3, 4, 5].map((i) => {
+  const angle = (Math.PI / 180) * (60 * i + 30);
+  return [Math.cos(angle), -Math.sin(angle)] as const;
+});
+
+/**
+ * How a hexagon lies to a rectangle around the origin with its sides along
+ * the axes: the gap between them, or minus the depth by which they reach
+ * into each other.
+ *
+ * @param corners the six corners of the hexagon in order, as x, y pairs, in the frame of the rectangle.
+ * @param a half the width of the rectangle; `b` half its height.
+ */
+export function hexagonToRect(corners: ArrayLike<number>, a: number, b: number): number {
+  // separating axes: the two of the rectangle and the three of the hexagon
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < 6; i++) {
+    const x = corners[i * 2] as number;
+    const y = corners[i * 2 + 1] as number;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  let depth = Math.min(a - minX, maxX + a, b - minY, maxY + b);
+  for (let i = 0; i < 3 && depth > 0; i++) {
+    const px = corners[i * 2] as number;
+    const py = corners[i * 2 + 1] as number;
+    const qx = corners[i * 2 + 2] as number;
+    const qy = corners[i * 2 + 3] as number;
+    const length = Math.hypot(qx - px, qy - py);
+    const nx = (qy - py) / length;
+    const ny = (px - qx) / length;
+    // the hexagon lies between two opposite sides, the rectangle around its middle
+    const near = px * nx + py * ny;
+    const far = (corners[i * 2 + 6] as number) * nx + (corners[i * 2 + 7] as number) * ny;
+    const reach = Math.abs(nx) * a + Math.abs(ny) * b;
+    depth = Math.min(depth, reach - Math.min(near, far), Math.max(near, far) + reach);
+  }
+  if (depth > 0) return -depth;
+  // apart: the nearest of the corners of one to the sides of the other
+  let gap = Infinity;
+  for (let i = 0; i < 6; i++) {
+    const x = corners[i * 2] as number;
+    const y = corners[i * 2 + 1] as number;
+    gap = Math.min(gap, Math.hypot(Math.max(Math.abs(x) - a, 0), Math.max(Math.abs(y) - b, 0)));
+    const ex = (corners[((i + 1) % 6) * 2] as number) - x;
+    const ey = (corners[((i + 1) % 6) * 2 + 1] as number) - y;
+    const lengthSq = ex * ex + ey * ey;
+    for (const [cx, cy] of [[a, b], [-a, b], [-a, -b], [a, -b]] as const) {
+      const t = Math.min(1, Math.max(0, ((cx - x) * ex + (cy - y) * ey) / lengthSq));
+      gap = Math.min(gap, Math.hypot(cx - (x + ex * t), cy - (y + ey * t)));
+    }
+  }
+  return gap;
+}
 
 /** Names are never tilted more than this, so they stay easy to read. */
 export const MAX_NAME_ANGLE = (50 * Math.PI) / 180;
@@ -96,6 +187,59 @@ export function placePoliticalNames(
     let distance = 0;
     while (distance < limit && memberAt(id, x + dx * (distance + step), z + dz * (distance + step))) distance += step;
     return distance;
+  };
+
+  const corners = new Float64Array(12);
+  /**
+   * The least gap between a rectangle on the ground and the hexes that
+   * `counts` picks by their owner; negative where one reaches into it, by
+   * the depth. Stops at the first hex that comes nearer than `enough`;
+   * `Infinity` where none comes within `limit`.
+   */
+  const nearest = (
+    x: number,
+    z: number,
+    dx: number,
+    dz: number,
+    wide: number,
+    tall: number,
+    limit: number,
+    enough: number,
+    counts: (owner: number) => boolean,
+  ): number => {
+    const a = wide / 2;
+    const b = tall / 2;
+    const { size } = layout;
+    const reachX = Math.abs(dx) * a + Math.abs(dz) * b + limit + size;
+    const reachZ = Math.abs(dz) * a + Math.abs(dx) * b + limit + size;
+    const fromRow = Math.max(0, Math.floor((z - reachZ - layout.originZ) / (1.5 * size)));
+    const toRow = Math.min(height - 1, Math.ceil((z + reachZ - layout.originZ) / (1.5 * size)));
+    const fromCol = Math.max(0, Math.floor((x - reachX - layout.originX) / (SQRT3 * size) - 0.5));
+    const toCol = Math.min(width - 1, Math.ceil((x + reachX - layout.originX) / (SQRT3 * size)));
+    let least = Infinity;
+    for (let row = fromRow; row <= toRow; row++) {
+      const hz = layout.originZ + 1.5 * size * row - z;
+      for (let col = fromCol; col <= toCol; col++) {
+        if (!counts(owner[row * width + col] as number)) continue;
+        const hx = layout.originX + SQRT3 * size * (col + 0.5 * (row & 1)) - x;
+        // the middle of the hex in the frame of the rectangle: a hex whose middle is far is not looked at closely
+        const lx = hx * dx + hz * dz;
+        const ly = hx * dz - hz * dx;
+        const away = Math.hypot(Math.max(Math.abs(lx) - a, 0), Math.max(Math.abs(ly) - b, 0));
+        if (away - size >= Math.min(least, limit)) continue;
+        for (let i = 0; i < 6; i++) {
+          const corner = HEX_CORNERS[i] as readonly [number, number];
+          const cx = hx + corner[0] * size;
+          const cz = hz + corner[1] * size;
+          corners[i * 2] = cx * dx + cz * dz;
+          corners[i * 2 + 1] = cx * dz - cz * dx;
+        }
+        const gap = hexagonToRect(corners, a, b);
+        if (gap < least) least = gap;
+        if (least < enough) return least;
+      }
+    }
+    return least < limit ? least : Infinity;
   };
 
   const depth = new Int32Array(count);
@@ -240,7 +384,55 @@ export function placePoliticalNames(
       const other = owner[hex.row * width + hex.col] as number;
       return other >= 0 && other !== polity;
     };
-    placements.push({ ...best, polity, hexes: hexes.length, bounds: { minX, maxX, minZ, maxZ }, foreign, alternates });
+    const own = (x: number, z: number): boolean => {
+      const hex = worldToHex({ x, z }, layout);
+      return inside(hex.col, hex.row) && owner[hex.row * width + hex.col] === polity;
+    };
+    // a foreign hex that only touches counts already: the rule is kept with room to spare for rounding
+    const hair = layout.size * 1e-7;
+    const notMine = (other: number): boolean => other >= 0 && other !== polity;
+    const mine = (other: number): boolean => other === polity;
+    const clear: NamePlacement['clear'] = (x, z, dx, dz, wide, tall, margin = 0) =>
+      nearest(x, z, dx, dz, wide, tall, margin + hair, margin + hair, notMine) >= margin + hair;
+    const gap: NamePlacement['gap'] = (x, z, dx, dz, wide, tall, limit) => Math.max(0, nearest(x, z, dx, dz, wide, tall, limit, 0, mine));
+
+    let all: { x: number; z: number }[] | null = null;
+    const anchors = (): readonly { x: number; z: number }[] => {
+      if (all !== null) return all;
+      const order = hexes.map((_, k) => k).sort((a, b) => (depths[b] as number) - (depths[a] as number) || a - b);
+      // every hex of a small piece; of a large one hexes a good way from each other
+      const spacing = hexes.length <= MAX_ANCHORS ? 0 : Math.sqrt((hexes.length * 2.6) / MAX_ANCHORS) * layout.size;
+      all = [];
+      for (const k of order) {
+        if (all.length >= MAX_ANCHORS) break;
+        const p = points[k] as { x: number; z: number };
+        if (spacing > 0 && all.some((a) => Math.hypot(a.x - p.x, a.z - p.z) < spacing)) continue;
+        all.push(p);
+      }
+      return all;
+    };
+    let coast: { x: number; z: number }[] | null = null;
+    const shore = (): readonly { x: number; z: number }[] => {
+      if (coast !== null) return coast;
+      const open: { x: number; z: number }[] = [];
+      hexes.forEach((index, k) => {
+        if (depths[k] !== 1) return;
+        const hex = indexToOffset(index, width);
+        for (let d = 0; d < 6; d++) {
+          const n = hexNeighbor(hex, d);
+          if (inside(n.col, n.row) && (owner[n.row * width + n.col] as number) >= 0) continue;
+          open.push(points[k] as { x: number; z: number });
+          return;
+        }
+      });
+      // a spread of them along a long shore
+      const step = Math.max(1, Math.ceil(open.length / MAX_SHORE));
+      coast = open
+        .filter((_, i) => i % step === 0)
+        .sort((a, b) => Math.hypot(a.x - best.x, a.z - best.z) - Math.hypot(b.x - best.x, b.z - best.z));
+      return coast;
+    };
+    placements.push({ ...best, polity, hexes: hexes.length, bounds: { minX, maxX, minZ, maxZ }, foreign, own, clear, gap, anchors, shore, alternates });
   }
   return placements;
 }
