@@ -60,7 +60,7 @@ import { policyOverlay, politiesOverlay, standingName, techOverlay, victoryOverl
 import type { OverlayKind, PolicyOverlayState, PolitiesOverlayState } from './overlays.ts';
 import { attackReach, findPath, previewAttack, reachableHexes } from './path.ts';
 import type { Path } from './path.ts';
-import { mainButton, peaceWaiting } from './pending.ts';
+import { mainButton, peaceWaiting, repeatIdle } from './pending.ts';
 import type { PendingItem, PendingKind } from './pending.ts';
 import { polityPanel as polityPanelNodes } from './polityPanel.ts';
 import {
@@ -1446,6 +1446,8 @@ export function createApp(options: AppOptions): App {
       el('h3', { text: t('city.queue') }),
       queueList,
       repeatSwitch,
+      // on, with an empty queue: the last item cannot be built again, and the city asks for a project
+      repeatIdle(city) && el('div', { class: 'reason', id: 'repeat-idle', text: t('city.repeatIdle') }),
       group(t('city.units'), 'build-units', [
         // one more fighting unit would stand beyond the supply limit: what that costs
         warning !== null && fighting > 0

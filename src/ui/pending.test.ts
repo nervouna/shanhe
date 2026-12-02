@@ -5,7 +5,8 @@ import { apply, edit, learn, put } from '../core/testUtil.ts';
 import { checkAction, researchOptions } from '../core/query.ts';
 import { topologyOf } from '../core/topology.ts';
 import { createFixtureMap } from '../shared/fixtureMap.ts';
-import { mainButton, peaceOffers, pendingItems, policyPending } from './pending.ts';
+import { mainButton, peaceOffers, pendingItems, policyPending, repeatIdle } from './pending.ts';
+import { cityView } from './rules.ts';
 import type { Attention } from './pending.ts';
 
 const map = createFixtureMap();
@@ -166,7 +167,37 @@ describe('pendingItems: research, policies and offers', () => {
     expect(policyPending(later, new Set(['citizenLevy']))).toBe(true);
   });
 
-  it('never asks a city on repeat for a project, asks again once repeat is off, and stops asking a city that has taken up a city project', () => {
+  it('asks a city on repeat whose last item cannot be built again, like any other city, and says the switch has nothing to repeat', () => {
+    const idle = edit(learn(settled(), player), (draft) => {
+      draft.cities[capital]!.queue = [];
+    });
+    // a building: once the city has it, it cannot build it again
+    const building = cityView(idle, capital)!.buildings[0]!.item;
+    expect(building.kind).toBe('building');
+    let run = apply(idle, { type: 'setRepeat', polity: player, city: capital, repeat: true });
+    run = apply(run, { type: 'queueBuild', polity: player, city: capital, item: building });
+    expect(repeatIdle(run.cities[capital]!)).toBe(false);
+    expect(pendingItems(run, none).filter((item) => item.kind === 'city')).toEqual([]);
+    run = edit(run, (draft) => {
+      draft.cities[capital]!.progress = 100_000;
+    });
+    const step = endTurn(run);
+    expect(step.events).toContainEqual({ type: 'cityBuilt', city: capital, item: building });
+    const built = step.state.cities[capital]!;
+    // the switch is still on, as the player left it, and the queue is empty: the city asks
+    expect(built).toMatchObject({ repeat: true, queue: [] });
+    expect(repeatIdle(built)).toBe(true);
+    expect(pendingItems(step.state, none).filter((item) => item.kind === 'city')).toEqual([{ kind: 'city', city: capital, hex: site }]);
+    expect(mainButton(pendingItems(step.state, none), null).kind).not.toBe('nextTurn');
+    // given something it can repeat, it repeats again and stops asking
+    const again = apply(step.state, { type: 'queueBuild', polity: player, city: capital, item: { kind: 'unit', unit: 'warrior' } });
+    expect(repeatIdle(again.cities[capital]!)).toBe(false);
+    expect(pendingItems(again, none).filter((item) => item.kind === 'city')).toEqual([]);
+    // a city with the switch off is never said to have nothing to repeat
+    expect(repeatIdle({ repeat: false, queue: [] })).toBe(false);
+  });
+
+  it('does not ask a city that repeats its last item, asks once repeat is off, and stops asking a city that has taken up a city project', () => {
     const state = settled();
     const idle = edit(state, (draft) => {
       draft.cities[capital]!.queue = [];
@@ -174,7 +205,9 @@ describe('pendingItems: research, policies and offers', () => {
     expect(pendingItems(idle, none)).toEqual([{ kind: 'city', city: capital, hex: site }]);
     const repeating = apply(idle, { type: 'setRepeat', polity: player, city: capital, repeat: true });
     expect(repeating.cities[capital]!.repeat).toBe(true);
-    expect(pendingItems(repeating, none)).toEqual([]);
+    // the switch alone gives the city nothing to do: with an empty queue it still asks
+    expect(repeatIdle(repeating.cities[capital]!)).toBe(true);
+    expect(pendingItems(repeating, none)).toEqual([{ kind: 'city', city: capital, hex: site }]);
     // with repeat on, a unit comes again and again and the queue never runs dry
     let run = apply(repeating, { type: 'queueBuild', polity: player, city: capital, item: { kind: 'unit', unit: 'warrior' } });
     let built = 0;
@@ -183,6 +216,7 @@ describe('pendingItems: research, policies and offers', () => {
       built += step.events.filter((event) => event.type === 'cityBuilt' && event.city === capital).length;
       run = step.state;
       expect(run.cities[capital]!.queue).toEqual([{ kind: 'unit', unit: 'warrior' }]);
+      expect(repeatIdle(run.cities[capital]!)).toBe(false);
       expect(pendingItems(run, none).filter((item) => item.kind === 'city')).toEqual([]);
     }
     expect(built).toBeGreaterThan(1);

@@ -1188,6 +1188,57 @@ test('a settler built in play has its free city sites marked while it is selecte
   expect(errors).toEqual([]);
 });
 
+test('a city on repeat whose last item cannot be built again asks for a project and says there is nothing to repeat', async ({ page }) => {
+  const errors = collectErrors(page);
+  await open(page, '/?map=fixture&render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'jia', seed: 1, map: 'fixture' }));
+  // Jia knows how to fortify, and its capital has the production stored to finish what it is given
+  await reimport(page, (save) => {
+    const jia = save.polities[0] as unknown as { techs: string[]; research: string | null };
+    if (!jia.techs.includes('fortification')) jia.techs.push('fortification');
+    const cities = (save as unknown as { cities: ({ owner: number; progress: number } | null)[] }).cities;
+    for (const city of cities) if (city !== null && city.owner === 0) city.progress = 100_000;
+  });
+  const capital = () =>
+    page.evaluate(() => {
+      const handle = window.__shanhe;
+      if (handle === undefined) throw new Error('window.__shanhe is not set');
+      const { state, ui } = handle;
+      const city = state.cities[state.polities[state.player]?.capital ?? -1];
+      return { queue: city?.queue ?? [], repeat: city?.repeat, buildings: city?.buildings.length ?? -1, main: ui.mainButton.kind, turn: state.turn };
+    });
+  expect((await capital()).main).toBe('city');
+  await page.keyboard.press('Enter');
+  const building = page.locator('#build-buildings button.option').first();
+  const key = await building.getAttribute('data-build');
+  await building.click();
+  await page.click('#city-repeat');
+  const before = await capital();
+  expect(before.repeat).toBe(true);
+  expect(before.main).not.toBe('city');
+  expect(before.queue).toHaveLength(1);
+  await expect(page.locator('#repeat-idle')).toHaveCount(0);
+  await page.click('#city-close');
+
+  await page.evaluate(() => window.__shanhe?.endTurn());
+  // built: the city has the building, cannot build it again, and its queue is empty with the switch still on
+  const after = await capital();
+  expect(after).toMatchObject({ turn: before.turn + 1, queue: [], repeat: true, buildings: before.buildings + 1 });
+  // it asks like any other city, and its panel says why the switch did nothing
+  expect(after.main).toBe('city');
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.__shanhe?.ui.panel)).toBe('city');
+  await expect(page.locator('#city-repeat')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#repeat-idle')).toHaveText('没有可重复的项目');
+  await expect(page.locator(`#build-buildings [data-build="${key}"]`)).toHaveCount(0);
+  // a unit can be repeated: the line goes, and the city stops asking
+  await page.click('#city-panel [data-build="unit:warrior"]');
+  await expect(page.locator('#repeat-idle')).toHaveCount(0);
+  await page.click('#city-close');
+  expect((await capital()).main).not.toBe('city');
+  expect(errors).toEqual([]);
+});
+
 test('placing an improvement: a hex it cannot go on says why and the choice goes on; the panels close by "Close"', async ({ page }) => {
   const errors = collectErrors(page);
   await open(page, '/?map=fixture&render=off');
