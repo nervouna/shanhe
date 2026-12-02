@@ -54,8 +54,11 @@ export const HEIGHTMAP_METRES_PER_UNIT = 0.5;
 export const HEIGHTMAP_SHORE_METRES = 8;
 /** Elsewhere samples are stored in steps of this: nothing finer shows on the board. */
 export const HEIGHTMAP_STEP_METRES = 2;
-/** Below this elevation the sea floor is stored in steps of `HEIGHTMAP_DEEP_STEP_METRES`: it is seen through deep water only. */
-export const HEIGHTMAP_DEEP_METRES = -96;
+/**
+ * Below this elevation the sea floor is stored in steps of `HEIGHTMAP_DEEP_STEP_METRES`: it is seen through deep
+ * water only. The limit lies below the lowest dry land of the map, the Turpan depression at -154 m.
+ */
+export const HEIGHTMAP_DEEP_METRES = -256;
 export const HEIGHTMAP_DEEP_STEP_METRES = 32;
 
 /**

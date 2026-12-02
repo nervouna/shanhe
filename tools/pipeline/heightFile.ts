@@ -5,7 +5,7 @@
  *
  * Elevations are stored coarser than the source resolves them, because
  * nothing finer shows on the board and every bit of precision that is kept
- * costs download: in steps of two metres, and the sea floor below a hundred
+ * costs download: in steps of two metres, and the sea floor below 256
  * metres, which is seen through deep water only, in steps of thirty-two.
  * Only within a few metres of sea level every half metre is kept: there
  * the shore is drawn where the ground crosses the water.

@@ -59,7 +59,7 @@ interface PoolLike {
 }
 
 interface BackendLike {
-  readonly trackTimestamp?: boolean;
+  trackTimestamp?: boolean;
   readonly device?: DeviceLike;
   readonly timestampQueryPool?: { readonly render?: PoolLike | null };
 }
@@ -108,6 +108,8 @@ export function createGpuTimer(renderer: WebGPURenderer): GpuTimer {
   const backend = renderer.backend as unknown as BackendLike;
   const device = backend.device;
   const available = backend.trackTimestamp === true && device !== undefined && typeof device.createBuffer === 'function';
+  // where the span cannot be read (the WebGL backend), the backend does not time its passes for nobody
+  if (!available && backend.trackTimestamp === true) backend.trackTimestamp = false;
   let ms: number | null = null;
   /** Frames drawn, and the count at the last answer. */
   let frames = 0;
