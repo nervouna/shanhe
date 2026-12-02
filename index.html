@@ -65,6 +65,15 @@
           top: 0;
           right: 0;
         }
+        /* three words side by side under a small map: each keeps air around it, and the box grows to hold them */
+        #lenses {
+          gap: var(--s1);
+        }
+        #ui #lenses button {
+          flex: 1 0 auto;
+          margin-left: 0;
+          padding: 1px var(--s2);
+        }
       }
       html,
       body {

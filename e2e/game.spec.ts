@@ -585,6 +585,9 @@ test('nation select shows a kit, a unique unit is in the build menu, and the set
   await expect(page.locator('#nations .nation[data-major="1"]')).toHaveCount(12);
   await expect(page.locator('#kit-card')).toHaveCount(0);
 
+  // a leader who goes by the name of the figure behind them has it once
+  await page.click('[data-nation="qingtang"]');
+  await expect(page.locator('#kit-card [data-kit="leader"] .kit-name')).toHaveText('唃厮啰');
   await page.click('[data-nation="qi"]');
   expect((await ui()).kit).toEqual({ nation: 'qi', where: 'start' });
   const card = page.locator('#kit-card');
@@ -1070,6 +1073,86 @@ async function hexPoints(page: Page, hexes: readonly number[]): Promise<Record<n
   }, hexes);
 }
 
+test('placing an improvement: a hex it cannot go on says why and the choice goes on; the panels close by "Close"', async ({ page }) => {
+  const errors = collectErrors(page);
+  await open(page, '/?map=fixture&render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'jia', seed: 1, map: 'fixture' }));
+  // Jia knows Farming: the capital can lay out farms
+  await reimport(page, (save) => {
+    const techs = (save.polities[0] as unknown as { techs: string[] }).techs;
+    if (!techs.includes('farming')) techs.push('farming');
+  });
+  const look = () =>
+    page.evaluate(() => {
+      const handle = window.__shanhe;
+      if (handle === undefined) throw new Error('window.__shanhe is not set');
+      const { state, ui } = handle;
+      const zone = state.polities[state.player]?.capital ?? -1;
+      const toast = document.querySelector<HTMLElement>('#toast');
+      return {
+        targeting: ui.targeting,
+        queue: state.cities[zone]?.queue.length ?? -1,
+        site: state.map.zones[zone]?.siteHex ?? -1,
+        mine: [...state.map.zone].flatMap((entry, hex) => (entry === zone ? [hex] : [])),
+        reason: toast?.dataset.reason ?? '',
+        said: toast?.textContent ?? '',
+      };
+    });
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.__shanhe?.ui.panel)).toBe('city');
+  await expect(page.locator('#city-close')).toHaveAttribute('title', '关闭');
+  await expect(page.locator('#city-close')).toHaveAttribute('aria-label', '关闭');
+  await page.click('#build-improvements [data-build="improvement:farm"]');
+  const start = await look();
+  expect(start).toMatchObject({ targeting: 'improvement', queue: 0, reason: '' });
+
+  // the city's own hex takes no farm: the click says why, queues nothing and leaves the farm waiting for its hex
+  const points = await hexPoints(page, start.mine);
+  const onSite = points[start.site];
+  if (onSite === undefined) throw new Error('the capital is not in view');
+  await page.mouse.click(onSite.x, onSite.y);
+  const refused = await look();
+  expect(refused).toMatchObject({ targeting: 'improvement', queue: 0 });
+  expect(refused.reason).not.toBe('');
+  expect(refused.said).not.toBe('');
+  await expect(page.locator('#build-improvements [data-build="improvement:farm"]')).toHaveClass(/active/);
+  // hex after hex of the zone: every one that is refused keeps the choice going, and the first that is taken ends it
+  let placed = -1;
+  for (const [hex, point] of Object.entries(points)) {
+    if (Number(hex) === start.site) continue;
+    await page.mouse.click(point.x, point.y);
+    const now = await look();
+    if (now.queue === 1) {
+      placed = Number(hex);
+      expect(now.targeting).toBe('select');
+      break;
+    }
+    expect(now, `hex ${hex}`).toMatchObject({ targeting: 'improvement', queue: 0 });
+  }
+  expect(placed).toBeGreaterThanOrEqual(0);
+  expect(
+    await page.evaluate(() => {
+      const state = window.__shanhe?.state;
+      return state?.cities[state.polities[state.player]?.capital ?? -1]?.queue[0];
+    }),
+  ).toEqual({ kind: 'improvement', improvement: 'farm', hex: placed });
+
+  // the × of a panel says what it does, in both languages
+  await page.click(`#majors .major[data-polity="${YI}"]`);
+  await expect(page.locator('#polity-close')).toHaveAttribute('title', '关闭');
+  await page.click('#polities-button');
+  await expect(page.locator('#overlay-close')).toHaveAttribute('title', '关闭');
+  await page.keyboard.press('Escape');
+  await page.click('#menu-button');
+  await page.click('#menu-language');
+  await page.click('#menu-close');
+  await expect(page.locator('#polity-close')).toHaveAttribute('title', 'Close');
+  await expect(page.locator('#polity-close')).toHaveAttribute('aria-label', 'Close');
+  await page.click('#menu-button');
+  await page.click('#menu-language');
+  expect(errors).toEqual([]);
+});
+
 test('resting the pointer on a hex shows its details, in both languages and with a piece selected', async ({ page }) => {
   const errors = collectErrors(page);
   await open(page, '/?map=fixture&render=off');
@@ -1250,6 +1333,31 @@ test('touch: a long press shows the details, a tap previews an order and a secon
     });
   expect(await page.evaluate(() => window.__shanhe?.ui.scale.factor)).toBeLessThan(1);
   expect(await tooSmall()).toEqual([]);
+  // the three lens labels stand apart, in the language with the longer words too, and stay inside their box
+  const lensGaps = (): Promise<{ gaps: number[]; inside: boolean }> =>
+    page.evaluate(() => {
+      const words = [...document.querySelectorAll<HTMLElement>('#lenses button')].map((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      });
+      const box = document.querySelector('#minimap-box')?.getBoundingClientRect();
+      const bar = document.querySelector('#lenses')?.getBoundingClientRect();
+      return {
+        gaps: words.slice(1).map((word, index) => Math.round(word.left - (words[index]?.right ?? 0))),
+        inside: box !== undefined && bar !== undefined && bar.left >= box.left && bar.right <= box.right,
+      };
+    });
+  for (const language of ['zh', 'en']) {
+    const lenses = await lensGaps();
+    expect(lenses.gaps, language).toHaveLength(2);
+    for (const gap of lenses.gaps) expect(gap, language).toBeGreaterThanOrEqual(8);
+    expect(lenses.inside, language).toBe(true);
+    await page.locator('#menu-button').tap();
+    await page.locator('#menu-language').tap();
+    await page.locator('#menu-close').tap();
+  }
+  expect(await page.evaluate(() => document.documentElement.lang)).toBe('zh-CN');
   await page.locator('#menu-button').tap();
   expect(await page.evaluate(() => window.__shanhe?.ui.panel)).toBe('menu');
   expect(await tooSmall()).toEqual([]);

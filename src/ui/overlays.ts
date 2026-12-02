@@ -47,7 +47,7 @@ function sheet(id: string, title: string, view: View, extra: (Node | null)[], bo
       {},
       el('h1', { text: title }),
       el('div', { class: 'stats' }, ...extra),
-      iconOnly('close', t('menu.close'), () => {
+      iconOnly('close', t('panel.close'), () => {
         view.closeOverlay();
       }, { class: 'close', id: 'overlay-close' }),
     ),

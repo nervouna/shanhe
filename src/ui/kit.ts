@@ -123,6 +123,15 @@ function uniqueTech(kit: Kit): TechId | null {
   return (ROAD_UPGRADES as Record<string, { tech: TechId } | undefined>)[kit.building]?.tech ?? null;
 }
 
+/**
+ * What stands beside a leader's name: the historical figure behind the
+ * title, or null for a leader who goes by that figure's own name, which
+ * would only be printed twice.
+ */
+export function leaderAside(leader: { readonly name: string; readonly archetype: string }): string | null {
+  return leader.archetype.trim() === leader.name.trim() ? null : leader.archetype;
+}
+
 export interface KitView {
   /** `MapPolity.id`. */
   readonly nation: string;

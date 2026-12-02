@@ -354,7 +354,7 @@ const zh = {
   'cause.commonThreat': '共同的威胁：{name}',
   'supply.status': '补给 {used}/{limit}',
   'supply.over': '补给 {used}/{limit} · 超额每回合 −{gold} 金',
-  'supply.next': '超出补给：下一支作战单位每回合 −{gold} 金',
+  'supply.next': '超出补给：下一支作战单位每回合多付 {gold} 金',
   'city.capital': '都城',
   'balance.title': '均势',
   'balance.fear': '忌惮',
@@ -599,6 +599,7 @@ const zh = {
   'region.short.steppe': '草原海东',
   'region.short.southeast': '南洋',
   'region.short.other': '诸国',
+  'panel.close': '关闭',
   // policies, diplomacy, trade and city-states (rules core)
   'policy.wellField': '井田',
   'policy.citizenLevy': '国人兵役',
@@ -1404,7 +1405,7 @@ const en: Record<TranslationKey, string> = {
   'cause.commonThreat': 'A common threat: {name}',
   'supply.status': 'Supply {used}/{limit}',
   'supply.over': 'Supply {used}/{limit} · −{gold} gold a turn beyond the limit',
-  'supply.next': 'Beyond supply: the next fighting unit costs −{gold} gold a turn',
+  'supply.next': 'Beyond supply: the next fighting unit costs {gold} more gold a turn',
   'city.capital': 'Capital',
   'balance.title': 'Balance of power',
   'balance.fear': 'Feared',
@@ -1649,6 +1650,7 @@ const en: Record<TranslationKey, string> = {
   'region.short.steppe': 'Steppe',
   'region.short.southeast': 'Southeast',
   'region.short.other': 'Others',
+  'panel.close': 'Close',
   // policies, diplomacy, trade and city-states (rules core)
   'policy.wellField': 'Well-field',
   'policy.citizenLevy': 'Citizen levy',

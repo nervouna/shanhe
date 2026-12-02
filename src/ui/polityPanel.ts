@@ -71,7 +71,7 @@ export function polityPanel(view: View, polity: number, onClose: () => void): HT
 
   const title = el('h2', { id: 'polity-name', text: polityName(map, polity) });
   title.style.setProperty('--nation', cssColor(entry.color));
-  const header = el('header', {}, title, iconOnly('close', t('menu.close'), onClose, { class: 'close', id: 'polity-close' }));
+  const header = el('header', {}, title, iconOnly('close', t('panel.close'), onClose, { class: 'close', id: 'polity-close' }));
   const kit = kitViewOf(map, polity);
   const ambition = knownAmbition(state, me, polity);
   const kind =

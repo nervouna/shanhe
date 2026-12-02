@@ -466,7 +466,9 @@ export function createApp(options: AppOptions): App {
     id === null ? undefined : state().units.find((unit) => unit.id === id);
   const siteOf = (zone: number): number => map().zones[zone]?.siteHex ?? -1;
 
-  const showToast = (text: string): void => {
+  /** @param code the reason's code, kept on the toast as `data-reason` after it has left. */
+  const showToast = (text: string, code = ''): void => {
+    toast.dataset.reason = code;
     toast.textContent = text;
     toast.hidden = false;
     if (toastTimer !== null) window.clearTimeout(toastTimer);
@@ -554,7 +556,7 @@ export function createApp(options: AppOptions): App {
 
   /** The close button of a panel or an overlay. */
   const closeButton = (id: string, onClick: () => void): HTMLButtonElement =>
-    iconOnly('close', t('menu.close'), onClick, { class: 'close', id });
+    iconOnly('close', t('panel.close'), onClick, { class: 'close', id });
 
   /** Puts the tooltip next to a point of the page. The interface is scaled, the pointer is not. */
   const placeTooltip = (clientX: number, clientY: number): void => {
@@ -946,10 +948,15 @@ export function createApp(options: AppOptions): App {
     }
     if (placing !== null) {
       const { city, improvement, hexes } = placing;
-      placing = null;
-      if (hexes.includes(hex)) {
-        act({ type: 'queueBuild', polity: player(), city, item: { kind: 'improvement', improvement, hex } });
+      const action: Action = { type: 'queueBuild', polity: player(), city, item: { kind: 'improvement', improvement, hex } };
+      if (!hexes.includes(hex)) {
+        // not a hex it can go on: the rules say why, and the improvement still waits for its hex
+        const reason = check(state(), action) ?? 'badTarget';
+        showToast(rejectText(reason), reason);
+        return;
       }
+      placing = null;
+      act(action);
       refresh();
       return;
     }
