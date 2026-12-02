@@ -381,7 +381,9 @@ export function sceneOf(state: GameState, language: Language, view: BoardView | 
     else for (const path of shownRuns(route.path, seen)) routes.push({ path, polity: route.owner, sea: route.sea });
   }
 
-  return { units, cities, ownerOverrides, fog: sight?.fog ?? null, improvements, roads, routes };
+  // the player's own nation gets its name on the political map before the others
+  const player = state.player === NO_POLITY ? {} : { player: state.player };
+  return { units, cities, ownerOverrides, fog: sight?.fog ?? null, ...player, improvements, roads, routes };
 }
 
 // ------------------------------------------------------- memory in storage
