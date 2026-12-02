@@ -124,12 +124,26 @@ function uniqueTech(kit: Kit): TechId | null {
 }
 
 /**
+ * A name as it is compared with another: without case, spaces and the marks
+ * between its parts, and without the clan marker that Chinese sets inside a
+ * name ("段氏思平" is 段思平).
+ */
+function bareName(name: string): string {
+  return name.toLowerCase().replace(/[\s·・.,'’‘\-—氏]/g, '');
+}
+
+/**
  * What stands beside a leader's name: the historical figure behind the
- * title, or null for a leader who goes by that figure's own name, which
- * would only be printed twice.
+ * title, or null where that adds nothing. It adds nothing when one of the
+ * two names holds the other: the leader goes by the figure's own name, by
+ * that name with a title ("Lady She Xiang" for She Xiang), or by a part of
+ * it ("Rizal" for José Rizal).
  */
 export function leaderAside(leader: { readonly name: string; readonly archetype: string }): string | null {
-  return leader.archetype.trim() === leader.name.trim() ? null : leader.archetype;
+  const name = bareName(leader.name);
+  const archetype = bareName(leader.archetype);
+  if (archetype === '' || name.includes(archetype) || (name !== '' && archetype.includes(name))) return null;
+  return leader.archetype;
 }
 
 export interface KitView {

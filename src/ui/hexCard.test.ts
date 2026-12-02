@@ -127,6 +127,24 @@ describe('hexCard for a city', () => {
     expect(facts[2]).toBe(`Strength ${card.city!.strength}`);
   });
 
+  it('has the line of whose land the hex is on a city\'s hex as on any other', () => {
+    for (const language of ['zh', 'en'] as const) {
+      setLanguage(language);
+      const name = language === 'zh' ? map.polities[JIA]!.nameZh : map.polities[JIA]!.nameEn;
+      const lines = cardLines(hexCard(start, site(jiaSeat), viewOf(start)), map);
+      expect(lines.filter((line) => line.kind === 'owner')).toEqual([{ kind: 'owner', parts: [name], polity: JIA }]);
+      expect(lines.map((line) => line.kind).indexOf('owner')).toBeGreaterThan(lines.map((line) => line.kind).indexOf('ground'));
+    }
+    // a city out of sight is remembered with the owner it had; the land is whose it is now, as the borders show
+    const memory = remember(null, start, sightOf(start)!);
+    const taken = edit(start, (draft) => {
+      draft.cities[yiSeat]!.owner = BING;
+    });
+    const far = cardLines(hexCard(taken, site(yiSeat), viewOf(taken, memory)), map);
+    expect(far.find((line) => line.kind === 'city')?.polity).toBe(YI);
+    expect(far.find((line) => line.kind === 'owner')?.polity).toBe(hexOwner(taken, site(yiSeat)));
+  });
+
   it('shows a city out of sight as the player remembers it: owner and size, no defence', () => {
     expect(visibleTo(start, JIA)[site(yiSeat)]).toBe(0);
     const memory = remember(null, start, sightOf(start)!);

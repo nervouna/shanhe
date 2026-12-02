@@ -15,6 +15,10 @@ export interface ElementProps {
   readonly label?: string;
   /** For a button that is on or off (`aria-pressed`). */
   readonly pressed?: boolean;
+  /** True for the one of a set that is in force now (`aria-current`): the card in its slot, the project in the queue. */
+  readonly current?: boolean;
+  /** What the element is where its tag does not say it (`role`). */
+  readonly role?: string;
   readonly onClick?: (event: MouseEvent) => void;
 }
 
@@ -32,6 +36,8 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   if (node instanceof HTMLButtonElement) node.type = 'button';
   if (props.label !== undefined) node.setAttribute('aria-label', props.label);
   if (props.pressed !== undefined) node.setAttribute('aria-pressed', String(props.pressed));
+  if (props.current === true) node.setAttribute('aria-current', 'true');
+  if (props.role !== undefined) node.setAttribute('role', props.role);
   for (const [name, value] of Object.entries(props.data ?? {})) node.dataset[name] = String(value);
   if (props.onClick !== undefined) (node as HTMLElement).addEventListener('click', props.onClick);
   for (const child of children) {
@@ -64,6 +70,18 @@ export function stat(name: IconName, label: string, value: string, id?: string):
     icon(name),
     el('span', { class: 'stat-value', text: value }),
   );
+}
+
+/**
+ * The tag and class of something that is a control only some of the time.
+ * A control that would do nothing if it were pressed, and that nothing
+ * refuses (a card that is in its slot, a slot with no card picked up for
+ * it, the project that is in the queue, a tech that is known), is no
+ * disabled button: it is a plain element with the frame of one (`plate`),
+ * and it is what its attributes say it is.
+ */
+export function controlOr(inert: boolean, className: string): { readonly tag: 'button' | 'div'; readonly class: string } {
+  return inert ? { tag: 'div', class: `${className} plate` } : { tag: 'button', class: className };
 }
 
 /**

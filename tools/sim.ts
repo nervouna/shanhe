@@ -15,7 +15,9 @@
  * by the winner), and how much of the fighting crossed the sea (sea
  * invasions: cities taken on a landmass where the captor held none; naval
  * battles: fights with a ship on either side), the winner table, the
- * earliest end of a game and how many units stood on the map at turn 90.
+ * earliest end of a game, how many units stood on the map at turn 90, the
+ * trade with the off-map ports, the fleets of ports that do not lie by the
+ * sea, and how often a dead heat or a vassal's finished project came up.
  *
  * `--report` adds the balance report of `report.ts`: per major nation and per
  * era its cities, population, yields, techs, army and wars, and what it spent
@@ -25,7 +27,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { DEFAULT_DIFFICULTY, ERAS, isDifficultyLevel } from '../src/core/data.ts';
+import { DEFAULT_DIFFICULTY, ERAS, PROJECT, isDifficultyLevel, unitDef } from '../src/core/data.ts';
 import { createGame, endTurn } from '../src/core/game.ts';
 import type { DifficultyLevel } from '../src/core/data.ts';
 import type { GameResult } from '../src/core/game.ts';
@@ -33,6 +35,7 @@ import { createFixtureMap } from '../src/shared/fixtureMap.ts';
 import { parseMapData } from '../src/shared/mapData.ts';
 import type { MapData } from '../src/shared/mapData.ts';
 import { createSyntheticMap } from '../src/shared/syntheticMap.ts';
+import { topologyOf } from '../src/core/topology.ts';
 import { createCollector, formatReport } from './report.ts';
 import type { GameReport } from './report.ts';
 
@@ -146,6 +149,16 @@ interface Outcome {
   /** Cities of living majors in turn `IDLE_TURN`, and how many of them built nothing and had nothing queued; -1 if the game ended before. */
   majorCities: number;
   idleCities: number;
+  /** Trade routes to land ports and to sea exits when the game ended. */
+  landPortRoutes: number;
+  seaExitRoutes: number;
+  /** Per nation (English name): its routes to off-map ports when the game ended. */
+  portRoutesBy: Record<string, number>;
+  /** Ships built during the game by cities that are ports without lying next to the sea. */
+  upriverShips: number;
+  /** Contenders that had finished the project when the game ended: those free to win, and vassals. */
+  projectsFinished: number;
+  vassalProjects: number;
   report: GameReport | null;
 }
 
@@ -163,6 +176,8 @@ function playGame(seed: number, announce: boolean): Outcome {
   let airStrikes = 0;
   let majorCities = -1;
   let idleCities = -1;
+  let upriverShips = 0;
+  const topo = topologyOf(map);
   const eraTurns: number[] = ERAS.map((_, era) => (era === 0 ? 1 : 0));
   let played = 0;
   let worst = 0;
@@ -180,6 +195,9 @@ function playGame(seed: number, announce: boolean): Outcome {
         eraTurns[event.era] = turn;
       }
       if (event.type === 'airStrike') airStrikes++;
+      if (event.type === 'cityBuilt' && event.item.kind === 'unit' && unitDef(event.item.unit).domain === 'sea') {
+        if (topo.port[event.city] === true && topo.coastal[event.city] !== true) upriverShips++;
+      }
     }
     if (turn === SETTLE_TURN) settledSites = wasteland.filter((zone) => step.state.cities[zone] !== null).length;
     if (turn === IDLE_TURN) {
@@ -216,6 +234,20 @@ function playGame(seed: number, announce: boolean): Outcome {
     income += earned;
     if (earned > 0) treasuryTurns.push(self.gold / earned);
   }
+  let landPortRoutes = 0;
+  let seaExitRoutes = 0;
+  const portRoutesBy: Record<string, number> = {};
+  for (const route of state.routes) {
+    const port = map.offMapPorts[route.toPort];
+    if (port === undefined) continue;
+    if (port.kind === 'land') landPortRoutes++;
+    else seaExitRoutes++;
+    const name = map.polities[route.owner]?.nameEn ?? '?';
+    portRoutesBy[name] = (portRoutesBy[name] ?? 0) + 1;
+  }
+  const contenders = state.player >= 0 && !state.majors.includes(state.player) ? [...state.majors, state.player] : state.majors;
+  const finished = contenders.filter((polity) => (state.polities[polity]?.projectStage ?? 0) >= PROJECT.stages.length);
+  const vassalProjects = finished.filter((polity) => (state.polities[polity]?.overlord ?? -1) >= 0).length;
   const eras = eraTurns.slice(1).map((turn, i) => `${ERA_NAMES[i + 1] ?? ''} ${turn === 0 ? '-' : turn}`);
   console.log(
     `seed ${seed}: ${played} turns played, result: ${result.kind} victory for ${winner?.nameEn ?? '?'} ` +
@@ -252,6 +284,12 @@ function playGame(seed: number, announce: boolean): Outcome {
     income,
     majorCities,
     idleCities,
+    landPortRoutes,
+    seaExitRoutes,
+    portRoutesBy,
+    upriverShips,
+    projectsFinished: finished.length - vassalProjects,
+    vassalProjects,
     report: collector?.finish(state) ?? null,
   };
 }
@@ -377,6 +415,29 @@ const invaded = outcomes.filter((outcome) => outcome.seaInvasions > 0).length;
 console.log(
   `sea invasions: ${range(outcomes.map((outcome) => outcome.seaInvasions))}, in ${invaded} of ${outcomes.length} game(s); ` +
     `naval battles: ${range(outcomes.map((outcome) => outcome.navalBattles))}`,
+);
+const portTotals: Record<string, number> = {};
+for (const outcome of outcomes) {
+  for (const [name, count] of Object.entries(outcome.portRoutesBy)) portTotals[name] = (portTotals[name] ?? 0) + count;
+}
+const busiest = Object.entries(portTotals)
+  .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  .slice(0, 6)
+  .map(([name, count]) => `${name} ${(count / outcomes.length).toFixed(1)}`);
+console.log(
+  `trade routes to off-map ports at the end: ${mean(outcomes.map((outcome) => outcome.landPortRoutes)).toFixed(1)} a game to land ports, ` +
+    `${mean(outcomes.map((outcome) => outcome.seaExitRoutes)).toFixed(1)} to sea exits` +
+    (busiest.length === 0 ? '' : `; most per game: ${busiest.join(', ')}`),
+);
+console.log(
+  `ships built by ports that do not lie next to the sea: ${mean(outcomes.map((outcome) => outcome.upriverShips)).toFixed(1)} a game, ` +
+    `in ${outcomes.filter((outcome) => outcome.upriverShips > 0).length} of ${outcomes.length} game(s)`,
+);
+const science = outcomes.filter((outcome) => outcome.kind === 'science');
+console.log(
+  `science victories with two or more nations finishing the project in the same turn: ` +
+    `${science.filter((outcome) => outcome.projectsFinished > 1).length} of ${science.length}; ` +
+    `games that ended with a vassal holding a finished project: ${outcomes.filter((outcome) => outcome.vassalProjects > 0).length} of ${outcomes.length}`,
 );
 const lively = outcomes.filter((outcome) => outcome.alliances > 0 && outcome.vassals > 0 && outcome.routes > 0).length;
 console.log(`games with alliances, vassals and trade routes all above zero: ${lively} of ${outcomes.length}`);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BALANCE, DIPLOMACY, FAVOUR } from '../core/data.ts';
 import { applyAction, createGame } from '../core/game.ts';
-import type { GameState } from '../core/game.ts';
+import type { GameState, Offer } from '../core/game.ts';
 import { favourStanding } from '../core/query.ts';
 import { edit, learn, withAgreement } from '../core/testUtil.ts';
 import { createFixtureMap } from '../shared/fixtureMap.ts';
@@ -13,9 +13,11 @@ import {
   dealsBetween,
   diplomaticControls,
   favourRows,
+  offerText,
   offersFrom,
   panelControls,
   peaceRow,
+  proposalText,
   standingWith,
 } from './diplomacy.ts';
 import type { DiplomaticControl } from './diplomacy.ts';
@@ -196,6 +198,50 @@ describe('standingWith and the lists between two polities', () => {
     });
     expect(offersFrom(offered, YI).map((offer) => offer.id)).toEqual([3]);
     expect(offersFrom(base, YI)).toEqual([]);
+  });
+
+  it('words every proposal as a sentence in its notification and as a row in the panel, in both languages', () => {
+    const offers: Offer[] = [
+      { id: 1, type: 'deal', from: YI, to: JIA, turn: 1, seller: YI, resource: 'horses', goldPerTurn: 4 },
+      { id: 2, type: 'deal', from: YI, to: JIA, turn: 1, seller: JIA, resource: 'horses', goldPerTurn: 4 },
+      { id: 3, type: 'agreement', from: YI, to: JIA, turn: 1, agreement: 'tradePact' },
+      { id: 4, type: 'agreement', from: YI, to: JIA, turn: 1, agreement: 'openBorders' },
+      { id: 5, type: 'agreement', from: YI, to: JIA, turn: 1, agreement: 'alliance' },
+      { id: 6, type: 'agreement', from: YI, to: JIA, turn: 1, agreement: 'vassalage' },
+    ];
+    expect(offers.map((offer) => proposalText(map, offer))).toEqual([
+      '乙国愿向你出售马，每回合 4 金',
+      '乙国想买你的马，每回合付 4 金',
+      '乙国提议订立通商条约',
+      '乙国提议互相开放边界',
+      '乙国提议结为同盟',
+      '乙国要求你称藩',
+    ]);
+    expect(offers.map((offer) => offerText(map, offer))).toEqual([
+      '出售马，每回合 4 金',
+      '求购马，每回合付 4 金',
+      '通商条约',
+      '开放边界',
+      '同盟',
+      '要求你称藩',
+    ]);
+    setLanguage('en');
+    expect(offers.map((offer) => proposalText(map, offer))).toEqual([
+      'Yi offers to sell you Horses for 4 gold a turn',
+      'Yi offers to buy your Horses for 4 gold a turn',
+      'Yi proposes a trade pact',
+      'Yi proposes open borders',
+      'Yi proposes an alliance',
+      'Yi asks you to become its vassal',
+    ]);
+    expect(offers.map((offer) => offerText(map, offer))).toEqual([
+      'Offers to sell you Horses for 4 gold a turn',
+      'Offers to buy your Horses for 4 gold a turn',
+      'Trade pact',
+      'Open borders',
+      'Alliance',
+      'Asks you to become its vassal',
+    ]);
   });
 });
 

@@ -331,6 +331,18 @@ export function sortPolityRows(rows: readonly PolityRow[], key: PolitySort, desc
 }
 
 /**
+ * Why a unit cannot be skipped now, or null if it can. Skipping is the
+ * interface's own (it takes the unit off the main button for the turn and
+ * sends nothing to the rules), so the reason is the interface's to give: a
+ * unit without moves is asked for nothing this turn and has nothing to skip.
+ */
+export function skipRefusal(state: GameState, unitId: number): RejectReason | null {
+  const unit = state.units.find((candidate) => candidate.id === unitId);
+  if (unit === undefined) return 'noSuchUnit';
+  return unit.moves <= 0 ? 'noMovesLeft' : null;
+}
+
+/**
  * The pillage a unit can do where it stands, or null if there is nothing to
  * pillage there now. A unit without moves gets none: the rules name the
  * missing moves before they look at the hex.

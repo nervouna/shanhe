@@ -223,22 +223,58 @@ describe('the list of nations', () => {
 });
 
 describe('leaderAside', () => {
-  it('names the figure behind a leader, and nothing for a leader who goes by that name already', () => {
+  /**
+   * The nations whose leader row shows the figure behind the leader, by
+   * hand from doc 02's names: every other leader goes by the figure's own
+   * name, with or without a title, or by a part of it.
+   */
+  const SHOWN = {
+    zh: [
+      'jin', 'qi', 'zhongzhou', 'qin', 'longyou', 'xixia', 'shu', 'ba', 'tubo', 'xiaoxiang', 'yuzhang', 'huainan', 'wu', 'yue',
+      'min', 'dongning', 'lingnan', 'qiongya', 'liaodong', 'fuyu', 'monan', 'mobei', 'togoku', 'yamato', 'tsukushi', 'jiaozhi',
+      'siam', 'sulu',
+    ],
+    en: [
+      'jin', 'qi', 'zhongzhou', 'qin', 'longyou', 'xixia', 'shu', 'ba', 'tubo', 'xiaoxiang', 'yuzhang', 'huainan', 'wu', 'yue',
+      'min', 'dongning', 'lingnan', 'qiongya', 'liaodong', 'fuyu', 'mobei', 'togoku', 'yamato', 'tsukushi', 'jiaozhi', 'siam',
+      'boni',
+    ],
+  } as const;
+
+  it('names the figure behind the leader of exactly the nations where that adds something, over all 50 kits in both languages', () => {
+    expect(KIT_NATIONS).toHaveLength(50);
     for (const language of LANGUAGES) {
       setLanguage(language);
-      let same = 0;
+      const shown: string[] = [];
       for (const nation of KIT_NATIONS) {
         const { leader } = kitView(KITS[nation]!);
         const aside = leaderAside(leader);
-        if (leader.archetype === leader.name) {
-          same++;
-          expect(aside, `${nation} in ${language}`).toBeNull();
-        } else expect(aside, `${nation} in ${language}`).toBe(leader.archetype);
+        if (aside === null) continue;
+        expect(aside, `${nation} in ${language}`).toBe(leader.archetype);
+        shown.push(nation);
       }
-      // Qingtang's Gusiluo is one of them: the row would have said the name twice
-      expect(same, language).toBeGreaterThan(0);
-      expect(leaderAside(kitView(KITS.qingtang!).leader)).toBeNull();
+      expect(shown.sort(), language).toEqual([...SHOWN[language]].sort());
+    }
+  });
+
+  it('never sets a name beside itself, beside itself with a title, or beside a part of itself', () => {
+    const bare = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    for (const language of LANGUAGES) {
+      setLanguage(language);
+      for (const nation of KIT_NATIONS) {
+        const { leader } = kitView(KITS[nation]!);
+        if (leaderAside(leader) === null) continue;
+        expect(bare(leader.name).includes(bare(leader.archetype)), `${nation} in ${language}`).toBe(false);
+        expect(bare(leader.archetype).includes(bare(leader.name)), `${nation} in ${language}`).toBe(false);
+      }
     }
     expect(leaderAside({ name: 'Uncle Zhong', archetype: 'Guan Zhong' })).toBe('Guan Zhong');
+    expect(leaderAside({ name: 'Gusiluo', archetype: 'Gusiluo' })).toBeNull();
+    expect(leaderAside({ name: 'Lady She Xiang', archetype: 'She Xiang' })).toBeNull();
+    expect(leaderAside({ name: '奢香夫人', archetype: '奢香' })).toBeNull();
+    expect(leaderAside({ name: 'Rizal', archetype: 'José Rizal' })).toBeNull();
+    expect(leaderAside({ name: '加查玛达', archetype: '加查·玛达' })).toBeNull();
+    expect(leaderAside({ name: '段氏思平', archetype: '段思平' })).toBeNull();
+    expect(leaderAside({ name: 'Empress Zetian', archetype: 'Wu Zetian' })).toBe('Wu Zetian');
   });
 });

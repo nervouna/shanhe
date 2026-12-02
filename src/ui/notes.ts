@@ -15,7 +15,7 @@ import { peaceMakesVassal } from '../core/query.ts';
 import { FogState } from '../render/scene.ts';
 import { t } from '../shared/i18n.ts';
 import { NO_ZONE } from '../shared/mapData.ts';
-import { offerText } from './diplomacy.ts';
+import { proposalText } from './diplomacy.ts';
 import { cityName, eraName, itemName, polityName, resourceName, techName, unitName } from './names.ts';
 import { peaceOffers } from './pending.ts';
 import { inSight } from './sight.ts';
@@ -75,7 +75,7 @@ function proposalDraft(state: GameState, sight: Sight | null, offer: Readonly<Of
   const { map } = state;
   const hex = capitalOf(state, offer.from);
   return {
-    text: () => t('event.offerMade', { from: polityName(map, offer.from), what: offerText(map, offer) }),
+    text: () => proposalText(map, offer),
     hex: canPoint(state, sight, hex) ? hex : -1,
     offer: { kind: 'offer', id: offer.id },
     settles: [],

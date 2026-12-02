@@ -5,8 +5,9 @@ import { HOME_ZONE, LAND, SELF, labGame } from '../core/kitLab.ts';
 import { apply, edit, learn, put } from '../core/testUtil.ts';
 import { topologyOf } from '../core/topology.ts';
 import { createFixtureMap } from '../shared/fixtureMap.ts';
+import { setLanguage } from '../shared/i18n.ts';
 import { Terrain } from '../shared/mapData.ts';
-import { itemName } from './names.ts';
+import { itemName, rejectText } from './names.ts';
 import {
   check,
   cityView,
@@ -19,6 +20,7 @@ import {
   ranking,
   relationView,
   researchView,
+  skipRefusal,
   sortPolityRows,
   upgradeView,
   victoryView,
@@ -376,6 +378,24 @@ describe('pillageAction and demandAction', () => {
   });
 });
 
+
+describe('skipRefusal', () => {
+  it('refuses a unit without moves with the reason the other unit actions give, and no other unit', () => {
+    const ids: Record<number, number> = {};
+    const state = edit(createGame(map, { player: 'jia' }), (draft) => {
+      for (const moves of [2, 1, 0]) ids[moves] = put(draft, 'warrior', JIA, map.zones[capital]!.siteHex, { moves }).id;
+    });
+    expect(skipRefusal(state, ids[2]!)).toBeNull();
+    expect(skipRefusal(state, ids[1]!)).toBeNull();
+    expect(skipRefusal(state, ids[0]!)).toBe('noMovesLeft');
+    // the rules' own code for it, which has its sentence in both languages
+    expect(rejectText('noMovesLeft')).toBe('移动力已用尽');
+    setLanguage('en');
+    expect(rejectText('noMovesLeft')).toBe('No movement left');
+    setLanguage('zh');
+    expect(skipRefusal(state, -3)).toBe('noSuchUnit');
+  });
+});
 
 describe('placementRefusal', () => {
   const fixture = createFixtureMap();

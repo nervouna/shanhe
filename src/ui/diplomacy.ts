@@ -200,6 +200,21 @@ export function standingWith(state: GameState, me: number, other: number): Stand
 }
 
 /** What a proposal asks for, as a phrase that follows the proposer's name. */
+/**
+ * A proposal as a sentence of its own, with who makes it: what its
+ * notification says. "Yi offers to sell you Horses for 4 gold a turn".
+ */
+export function proposalText(map: MapData, offer: Readonly<Offer>): string {
+  const from = polityName(map, offer.from);
+  if (offer.type === 'agreement') {
+    const key: TranslationKey = `proposal.${offer.agreement}`;
+    return t(key, { from });
+  }
+  const values = { from, resource: resourceName(map, offer.resource), gold: offer.goldPerTurn };
+  return offer.seller === offer.from ? t('proposal.sell', values) : t('proposal.buy', values);
+}
+
+/** A proposal as its row in the panel of the nation that makes it, which names that nation above. */
 export function offerText(map: MapData, offer: Readonly<Offer>): string {
   if (offer.type === 'agreement') {
     return offer.agreement === 'vassalage' ? t('offer.vassalage') : agreementName(offer.agreement);

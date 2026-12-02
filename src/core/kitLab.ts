@@ -205,6 +205,7 @@ function shapeHex(p: Plan, when: HexWhen | undefined, hex: number, beside: numbe
     const feature = when.feature?.[0];
     if (feature !== undefined) m.feature[hex] = feature;
     if (when.hills !== undefined) m.hills[hex] = when.hills ? 1 : 0;
+    if (when.highGround === true) m.hills[hex] = 1;
     if (when.river === true) {
       m.riverEdges[hex] = (m.riverEdges[hex] as number) | 1;
       m.riverEdges[beside] = (m.riverEdges[beside] as number) | 8;

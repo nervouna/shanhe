@@ -137,7 +137,11 @@ export interface TechView {
   readonly status: TechStatus;
   /** Science it costs the polity. */
   readonly cost: number;
-  /** Turns until it would be done at the polity's science, or null if it is known or the polity has no science. */
+  /**
+   * Turns until it would be done at the polity's science. Null if it is
+   * known, if the polity has no science, and for a tech that cannot be
+   * researched yet: nobody can say when that one will be done.
+   */
   readonly turns: number | null;
   /** Why it cannot be chosen now; null for an open or the current tech. */
   readonly reason: RejectReason | null;
@@ -160,7 +164,7 @@ export function techViews(state: GameState, polity: number): Map<TechId, TechVie
       tech,
       status,
       cost,
-      turns: known || science <= 0 ? null : Math.max(1, Math.ceil(left / science)),
+      turns: known || status === 'locked' || science <= 0 ? null : Math.max(1, Math.ceil(left / science)),
       reason: status === 'locked' ? reason : null,
     });
   }
