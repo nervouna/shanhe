@@ -25,7 +25,7 @@ import { cardLines, hexCard } from './hexCard.ts';
 import type { HexCard, Knowledge } from './hexCard.ts';
 import { standingWith, vassalRoomText, vassalTerms, warWarning } from './diplomacy.ts';
 import type { WarWarning } from './diplomacy.ts';
-import { button, controlOr, el, fill, fillWhen, iconButton, iconOnly, refuse, stat } from './dom.ts';
+import { button, controlOr, el, fill, fillWhen, iconButton, iconOnly, link, refuse, stat } from './dom.ts';
 import { focusMove, trapIndex } from './focus.ts';
 import { createHost } from './host.ts';
 import type { Host, HostChange, RunReport } from './host.ts';
@@ -2061,6 +2061,21 @@ export function createApp(options: AppOptions): App {
         }, { id: 'menu-close' }),
       ),
       el('div', { class: 'footnote', id: 'backend', text: t('hud.backend', { backend: t(`backend.${board.renderer.backend}`) }) }),
+      // where the map comes from: the climate maps are CC BY 4.0, which asks for the credit where the work is shown
+      el(
+        'div',
+        { class: 'footnote', id: 'credits' },
+        `${t('menu.credits')}: `,
+        link('Natural Earth', 'https://www.naturalearthdata.com/'),
+        ' · ',
+        link('NOAA ETOPO 2022', 'https://doi.org/10.25921/fd45-gt74'),
+        ' · ',
+        link('Beck et al. 2018, Köppen-Geiger', 'https://doi.org/10.6084/m9.figshare.6396959'),
+        ' (',
+        link('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'),
+        `, ${t('menu.creditsAdapted')}) · `,
+        link(t('menu.source'), 'https://github.com/nervouna/shanhe'),
+      ),
     ];
   };
 

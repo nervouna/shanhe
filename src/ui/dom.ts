@@ -48,6 +48,15 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 
 type ButtonProps = Omit<ElementProps, 'text' | 'onClick'>;
 
+/** A link that opens in a new tab. */
+export function link(text: string, href: string): HTMLAnchorElement {
+  const node = el('a', { text });
+  node.href = href;
+  node.target = '_blank';
+  node.rel = 'noopener';
+  return node;
+}
+
 export function button(text: string, onClick: () => void, props: ButtonProps = {}): HTMLButtonElement {
   return el('button', { ...props, text, onClick });
 }

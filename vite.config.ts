@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // relative, so that the build runs from any path: a domain's root or a project page under /shanhe/
+  base: './',
   build: {
     target: 'es2023',
     rolldownOptions: {
