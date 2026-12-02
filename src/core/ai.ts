@@ -949,14 +949,16 @@ function armyTarget(ctx: Ctx, polity: number, major: boolean, cities: City[]): n
 }
 
 /**
- * Warships the polity wants: in proportion to its coastal cities, more for
+ * Warships the polity wants: in proportion to its cities next to the sea, more for
  * every enemy warship afloat and while its army marches on a city it can only
  * reach by sea, and never more than its share of the `budget` of units.
  */
 function navyTarget(ctx: Ctx, polity: number, cities: City[], budget: number): number {
   const { state, topo } = ctx;
-  // Its ports: the cities by the sea, and those whose river leads to it.
-  const coastal = cities.filter((city) => topo.port[city.zone] === true).length;
+  // The navy is sized by the cities next to the sea. A nation whose only ports lie back from the shore or up a
+  // river has no coast to guard: its ports count as one city, which gives it a squadron and its unique ship a use.
+  const seaside = cities.filter((city) => topo.coastal[city.zone] === true).length;
+  const coastal = seaside > 0 ? seaside : cities.some((city) => topo.port[city.zone] === true) ? 1 : 0;
   if (coastal === 0 || bestUnit(ctx, polity, 'naval') === null) return 0;
   let wanted = coastal * AI.shipsPerCoastalCity;
   for (const unit of state.units) {
