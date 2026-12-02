@@ -238,10 +238,10 @@ const KIT_TABLE = {
     personality: 'scholarly', difficulty: 'normal', family: 'centralPlains',
   },
   jin: {
-    // 表里山河: units defend better on hills and under the mountains.
+    // 表里山河: mountains within and the river without: units defend better on hills, and on flat ground behind a river.
     trait: [
       { type: 'strength', percent: 15, when: { role: 'defend', hex: { hills: true } } },
-      { type: 'strength', percent: 15, when: { role: 'defend', hex: { hills: false, nextToTerrain: [Terrain.Mountain] } } },
+      { type: 'strength', percent: 15, when: { role: 'defend', acrossRiver: true, hex: { hills: false } } },
     ],
     unit: 'bingzhouCavalry', building: 'draftBank', buildingKind: 'building', specialty: 'aged-vinegar',
     leader: [{ type: 'heal', hp: 5, territory: 'foreign' }],
@@ -324,11 +324,10 @@ const KIT_TABLE = {
     personality: 'diplomatic', difficulty: 'normal', family: 'centralPlains',
   },
   yelang: {
-    // 地无三尺平: farms and pastures on hills, farms and mines on mountains, and food from an improved mountain.
+    // 地无三尺平: its land is all slopes. Farms, pastures and mines stand on hills and on mountains, and an improved slope gives food.
     trait: [
-      { type: 'improvementSite', improvements: ['farm', 'pasture'], hills: true },
-      { type: 'improvementSite', improvements: ['farm', 'mine'], terrains: [Terrain.Mountain] },
-      { type: 'hexYield', yields: { food: 1 }, hex: { terrain: [Terrain.Mountain], improvement: 'any' } },
+      { type: 'improvementSite', improvements: ['farm', 'pasture', 'mine'], hills: true, terrains: [Terrain.Mountain] },
+      { type: 'hexYield', yields: { food: 1 }, hex: { highGround: true, improvement: 'any' } },
     ],
     unit: 'rattanArmourInfantry', building: 'fortifiedVillage', buildingKind: 'building', specialty: 'sauce-aroma-liquor',
     leader: [{ type: 'routeGold', gold: 1, route: { sea: false, crossesHills: true } }],
@@ -409,10 +408,10 @@ const KIT_TABLE = {
     personality: 'diplomatic', difficulty: 'normal', family: 'jiangnan',
   },
   luoyue: {
-    // 十万大山: units fight better in rainforest and on karst hills.
+    // 十万大山: units fight better in the woods (forest and rainforest) and on karst hills.
     trait: [
-      { type: 'strength', percent: 15, when: { hex: { feature: [Feature.Jungle] } } },
-      { type: 'strength', percent: 15, when: { hex: { hills: true, feature: [Feature.None, Feature.Forest, Feature.Marsh] } } },
+      { type: 'strength', percent: 15, when: { hex: { feature: WOODS } } },
+      { type: 'strength', percent: 15, when: { hex: { hills: true, feature: [Feature.None, Feature.Marsh] } } },
     ],
     unit: 'wolfSoldiers', building: 'lingquCanal', buildingKind: 'improvement', specialty: 'star-anise',
     leader: [{ type: 'strength', percent: 3, when: { territory: 'foreign' } }],

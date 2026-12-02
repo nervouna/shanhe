@@ -1,18 +1,16 @@
 /**
  * The nation kits against the committed map in `public/data/`: every nation
  * of the map has its kit, every specialty of the kits is a resource of the
- * map under the same names, and every trait that depends on the land has
- * land of that kind in its nation.
+ * map under the same names, and every part of every kit has something to
+ * act on in its nation's own starting land (`checkKits`).
  */
 
 import { describe, expect, it } from 'vitest';
 import { cloneState, createCtx } from '../src/core/context.ts';
 import { createGame } from '../src/core/game.ts';
+import { checkKits, countKitParts } from '../src/core/kitCheck.ts';
 import { KITS, KIT_NATIONS, WASTELAND_LUXURIES } from '../src/core/kits.ts';
-import { cityMatches, hexMatches } from '../src/core/modifiers.ts';
-import type { CityWhen, HexWhen } from '../src/core/mods.ts';
 import { dictionaries } from '../src/shared/i18n.ts';
-import { Terrain } from '../src/shared/mapData.ts';
 import { loadMap } from './pipeline/loadMap.ts';
 
 const { map } = loadMap();
@@ -77,44 +75,10 @@ describe('the kits on the real map', () => {
     });
   });
 
-  it('give every trait that depends on the land some land of that kind at home', () => {
-    map.polities.forEach((polity, index) => {
-      const kit = KITS[polity.id];
-      if (kit === undefined) return;
-      const zones = map.zones.flatMap((zone, z) => (zone.polity === index ? [z] : []));
-      const hexes = zones.flatMap((zone) => [...ctx.topo.workHexes[zone]!, ...ctx.topo.zoneMountains[zone]!]);
-      const land = (when: HexWhen | undefined): boolean => {
-        // Improvements come later: only the ground is asked for.
-        const ground: HexWhen = { ...when, improvement: undefined };
-        return hexes.some((hex) => hexMatches(ctx, ground, hex));
-      };
-      const city = (when: CityWhen | undefined): boolean =>
-        zones.some((zone) => {
-          const found = state.cities[zone] ?? { ...state.cities[polity.capitalZone]!, zone };
-          const site: CityWhen = {
-            hillSite: when?.hillSite,
-            mountainsNear: when?.mountainsNear,
-            waterway: when?.waterway,
-            coastal: when?.coastal,
-          };
-          return cityMatches(ctx, site, found);
-        });
-      let sites = 0;
-      let fitting = 0;
-      for (const modifier of kit.trait) {
-        const what = `${polity.id}: ${JSON.stringify(modifier)}`;
-        // 夜郎 starts without a mountain: its mountain yields wait for land it takes, its hill farms do not.
-        if (modifier.type === 'hexYield' && modifier.hex.terrain?.includes(Terrain.Mountain) === true) continue;
-        if (modifier.type === 'hexYield' || modifier.type === 'attrition') expect(land(modifier.hex), what).toBe(true);
-        if (modifier.type === 'cityYield' || modifier.type === 'cityStrength') expect(city(modifier.city), what).toBe(true);
-        if (modifier.type === 'improvementSite') {
-          sites++;
-          const terrains = modifier.terrains;
-          if (modifier.hills === true ? land({ hills: true }) : land({ terrain: terrains })) fitting++;
-        }
-      }
-      // A nation whose trait opens new ground to improvements has some of that ground.
-      if (sites > 0) expect(fitting, polity.id).toBeGreaterThan(0);
-    });
+  it('let every nation use every part of its kit from its own starting land', () => {
+    // 50 nations: each trait clause, the unique unit, the unique building or improvement, each leader buff.
+    expect(countKitParts(map)).toBeGreaterThanOrEqual(4 * 50);
+    const findings = checkKits(map).map((entry) => `${entry.nation} ${entry.part}: ${entry.what} (${entry.why})`);
+    expect(findings).toEqual([]);
   });
 });
