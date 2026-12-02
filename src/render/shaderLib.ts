@@ -202,6 +202,18 @@ export function withFogOfWar(color: Vec3, visibility: Float): Vec3 {
 }
 
 /**
+ * The fog of war on something dark that stands on the ground, a tree: it
+ * loses its colour as the ground does, and is paled towards the ground's
+ * grey instead of dimmed, so that a forest out of view is a soft grey-green
+ * and not a scatter of black specks on pale ground.
+ */
+export function withFogOfWarPaled(color: Vec3, visibility: Float): Vec3 {
+  const grey = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  const paled = mix(mix(vec3(grey), color, 0.5), vec3(0.33, 0.35, 0.31), 0.45);
+  return mix(paled, color, visibility);
+}
+
+/**
  * The view-space normal of a surface whose height is raised by `height`
  * (in world units) over the mesh: relief without geometry.
  */

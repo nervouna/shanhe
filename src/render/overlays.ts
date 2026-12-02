@@ -4,7 +4,7 @@
  * draped over the relief.
  */
 
-import { attribute, float, mix, positionLocal, positionWorld, sin, time, uniform, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, float, mix, positionLocal, positionWorld, sin, time, uniform, vec3 } from 'three/tsl';
 import {
   BufferAttribute,
   BufferGeometry,
@@ -16,7 +16,7 @@ import {
 } from 'three/webgpu';
 import { hexCorners, hexNeighbor, hexToWorld, indexToOffset } from '../shared/hex.ts';
 import type { WorldPoint } from '../shared/hex.ts';
-import { Terrain } from '../shared/mapData.ts';
+import { Terrain, isWaterTerrain } from '../shared/mapData.ts';
 import { sampleHeight, surfaceHeightAt } from './heightField.ts';
 import type { Surface } from './heightField.ts';
 import type { MarkerLabel } from './labels.ts';
@@ -50,6 +50,11 @@ const EDGE_SEGMENTS = 4;
 const BORDER_WIDTH = 0.085;
 const BORDER_INSET = 0.035;
 const LIFT = 0.012;
+/** A stretch of border counts as at sea where the ground is this far under the water, in hex sizes, also this share of the way out from the middle of the hex. */
+const SEA_MARGIN = 0.01;
+const SEA_PROBE = 0.55;
+/** How much higher a border floats per unit of distance from the camera. */
+const BORDER_FLOAT = 0.004;
 
 function waterLevelOrLow(surface: Surface, hex: { col: number; row: number }): number {
   const { map } = surface;
@@ -95,7 +100,45 @@ class MeshBuilder {
   }
 }
 
-function buildBorders(surface: Surface, owner: Int16Array, colors: readonly Color[]): BufferGeometry {
+/**
+ * Per hex, 1 where it belongs to a connected patch of one owner that is
+ * water only: territorial waters cut off from their owner's land.
+ */
+export function landlessHexes(map: Surface['map'], owner: Int16Array): Uint8Array {
+  const count = map.width * map.height;
+  const landless = new Uint8Array(count);
+  const seen = new Uint8Array(count);
+  for (let start = 0; start < count; start++) {
+    const polity = owner[start] as number;
+    if (polity < 0 || seen[start] === 1) continue;
+    const patch = [start];
+    seen[start] = 1;
+    let land = false;
+    for (let k = 0; k < patch.length; k++) {
+      const index = patch[k] as number;
+      if (!isWaterTerrain(map.terrain[index] as number)) land = true;
+      const hex = indexToOffset(index, map.width);
+      for (let d = 0; d < 6; d++) {
+        const n = hexNeighbor(hex, d);
+        if (n.col < 0 || n.col >= map.width || n.row < 0 || n.row >= map.height) continue;
+        const other = n.row * map.width + n.col;
+        if (seen[other] === 1 || owner[other] !== polity) continue;
+        seen[other] = 1;
+        patch.push(other);
+      }
+    }
+    if (!land) for (const index of patch) landless[index] = 1;
+  }
+  return landless;
+}
+
+/**
+ * The borders of every territory as one mesh: a line just inside the hex
+ * edges where the owner changes. Not along a lake, not around a patch of
+ * owned water without land, and not where the hex is under the sea towards
+ * water nobody owns: there the shore is the border.
+ */
+export function buildBorders(surface: Surface, owner: Int16Array, colors: readonly Color[]): BufferGeometry {
   const { map, field } = surface;
   const layout = map.projection.hexLayout;
   const lift = LIFT * layout.size;
@@ -104,10 +147,13 @@ function buildBorders(surface: Surface, owner: Int16Array, colors: readonly Colo
   const outer = 1 - (BORDER_INSET * layout.size) / inradius;
   const inner = 1 - ((BORDER_INSET + BORDER_WIDTH) * layout.size) / inradius;
   const mesh = new MeshBuilder();
+  const landless = landlessHexes(map, owner);
   for (let i = 0; i < map.width * map.height; i++) {
     const polity = owner[i] as number;
     const tint = colors[polity];
     if (polity < 0 || tint === undefined) continue;
+    // a patch of owned water with no land in it has no border: a line around open sea marks nothing
+    if (landless[i] === 1) continue;
     const hex = indexToOffset(i, map.width);
     const centre = hexToWorld(hex, layout);
     const corners = hexCorners(hex, layout);
@@ -121,28 +167,41 @@ function buildBorders(surface: Surface, owner: Int16Array, colors: readonly Colo
       if (inside && surface.lakes !== undefined && map.terrain[neighbor.row * map.width + neighbor.col] === Terrain.Lake) continue;
       // along a shore the border lies on the water, not under it
       const floor = Math.max(ownLevel, waterLevelOrLow(surface, neighbor));
+      // towards water nobody owns, the border is the shore: no line is drawn where the hex itself is under water
+      const shore = floor > -Infinity && !(inside && (owner[neighbor.row * map.width + neighbor.col] as number) >= 0);
       const from = corners[(d + 5) % 6] as WorldPoint;
       const to = corners[d] as WorldPoint;
       let previous: [number, number] | null = null;
+      let previousAtSea = false;
       for (let s = 0; s <= EDGE_SEGMENTS; s++) {
         const t = s / EDGE_SEGMENTS;
         const ex = from.x + (to.x - from.x) * t - centre.x;
         const ez = from.z + (to.z - from.z) * t - centre.z;
         const pair: [number, number] = [0, 0];
+        // level across: the highest ground under the line, so that neither edge of it sinks into a slope
+        let ground = -Infinity;
+        for (const k of [outer, (outer + inner) / 2, inner]) ground = Math.max(ground, sampleHeight(field, centre.x + ex * k, centre.z + ez * k));
+        const top = Math.max(ground, floor);
+        // at sea: the water covers the hex here, and half-way to its middle too
+        const atSea =
+          shore &&
+          ground < floor - SEA_MARGIN * layout.size &&
+          sampleHeight(field, centre.x + ex * SEA_PROBE, centre.z + ez * SEA_PROBE) < floor - SEA_MARGIN * layout.size;
         for (const side of [0, 1] as const) {
           const k = side === 0 ? outer : inner;
           const x = centre.x + ex * k;
           const z = centre.z + ez * k;
-          const y = Math.max(sampleHeight(field, x, z), floor) + lift;
+          const y = top + lift;
           // opaque along the hex edge, fading towards the inside
           pair[side] = mesh.vertex(x, y, z, tint.r, tint.g, tint.b, side === 0 ? 1 : 0.55);
           // seen from far away the line grows towards the inside of the hex
           if (side === 1) mesh.widenLast(-ex / inradius, -ez / inradius);
         }
-        if (previous !== null) {
+        if (previous !== null && !(atSea && previousAtSea)) {
           mesh.indices.push(previous[0], pair[0], previous[1], previous[1], pair[0], pair[1]);
         }
         previous = pair;
+        previousAtSea = atSea;
       }
     }
   }
@@ -373,13 +432,18 @@ export function createOverlays(surface: Surface, uniforms: MapUniforms): Overlay
   borderMaterial.opacityNode = mix(tint.a.mul(0.9), float(1), uniforms.political);
   const widen = attribute('widen', 'vec2');
   borderMaterial.positionNode = positionLocal.add(
-    vec3(widen.x.mul(uniforms.borderExtra), uniforms.borderExtra.mul(0.5), widen.y.mul(uniforms.borderExtra)),
+    vec3(
+      widen.x.mul(uniforms.borderExtra),
+      // it floats higher the farther it is: far ground is drawn with a coarser mesh, which would bury stretches of a line laid close on it
+      uniforms.borderExtra.mul(0.5).add(cameraPosition.sub(positionLocal).length().mul(BORDER_FLOAT)),
+      widen.y.mul(uniforms.borderExtra),
+    ),
   );
   borderMaterial.transparent = true;
   borderMaterial.depthWrite = false;
   borderMaterial.polygonOffset = true;
-  borderMaterial.polygonOffsetFactor = -3;
-  borderMaterial.polygonOffsetUnits = -3;
+  borderMaterial.polygonOffsetFactor = -6;
+  borderMaterial.polygonOffsetUnits = -6;
   const polityColors = map.polities.map((polity) => new Color().setHex(polity.color));
   const borders = new Mesh(new BufferGeometry(), borderMaterial);
   borders.name = 'borders';

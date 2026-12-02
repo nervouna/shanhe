@@ -25,20 +25,22 @@ import {
 import type { PerspectiveCamera } from 'three/webgpu';
 import {
   PRIORITY_MARKER,
-  PRIORITY_POLITICAL,
   characterRect,
   cityLabelPriority,
   cityLabelShown,
   declutter,
   discRect,
+  pieceRect,
   placeCityLabel,
+  squareRect,
   unionRect,
 } from './labelLayout.ts';
 import { CityTier } from './labelLayout.ts';
 import type { CityTierId, LabelBox, LabelSide, ScreenRect } from './labelLayout.ts';
 import { CAPITAL_MARKER_FACTOR } from './cityLayout.ts';
 import type { DrawnMarker } from './pieces.ts';
-import { fitName } from './politicalNames.ts';
+import { layOutNames } from './nameLayout.ts';
+import type { NameWhere, RememberedName, ScreenPoint } from './nameLayout.ts';
 import type { NamePlacement } from './politicalNames.ts';
 
 export interface CityLabel {
@@ -65,13 +67,23 @@ export interface LabelView {
   /** How far the cities have turned into markers, 0 to 1, and half the side of a marker in world units. */
   readonly cityMarkerShare: number;
   readonly cityMarkerHalf: number;
+  readonly hexSize: number;
+  /** Height of the ground at a point: a polity's name lies on it. */
+  groundY(x: number, z: number): number;
+}
+
+/** A polity's name as the last layout wrote it. */
+export interface ShownName {
+  readonly polity: number;
+  /** The corners of the name on screen, in CSS pixels, in order around it. */
+  readonly corners: readonly ScreenPoint[];
+  /** On the best strip of its territory (`home`), on another one (`inside`), or beside the territory. */
+  readonly where: NameWhere;
 }
 
 export interface NameLabel {
   readonly name: string;
   readonly placement: NamePlacement;
-  /** Height of the ground at the placement. */
-  readonly y: number;
   /** Drawn fainter: a region nobody rules. */
   readonly muted: boolean;
 }
@@ -101,6 +113,12 @@ export interface Labels {
   update(camera: PerspectiveCamera, width: number, height: number, zoom: number, political: number, view: LabelView): number;
   /** Where the city labels of the last layout sit: `below`, `right`, `left` or `above` their city, by the city's hex. */
   readonly citySides: ReadonlyMap<number, LabelSide>;
+  /** The names of the polities the last layout wrote, and the polities whose name found no free place in view. */
+  readonly shownNames: readonly ShownName[];
+  readonly hiddenNames: readonly number[];
+  /** What the last layout kept the names off, on screen in CSS pixels: every piece or stack in view by its unit, every city by its hex. */
+  readonly markerRects: ReadonlyMap<number, ScreenRect>;
+  readonly cityRects: ReadonlyMap<number, ScreenRect>;
   dispose(): void;
 }
 
@@ -112,6 +130,8 @@ const CITY_HEIGHT = 24;
 const MARKER_HEIGHT = 22;
 const NAME_MIN_HEIGHT = 20;
 const NAME_MAX_HEIGHT = 54;
+/** A name that has to shrink to find a free place is never smaller than this. */
+const NAME_FLOOR_HEIGHT = 15;
 /** Atlas pixels per CSS pixel for the labels of fixed size. */
 const ATLAS_SCALE = 2;
 /** Height of a polity name in the atlas, in pixels. */
@@ -297,6 +317,12 @@ export function createLabels(): Labels {
   let shown = 0;
   let lastMarkers: readonly DrawnMarker[] | null = null;
   let citySides = new Map<number, LabelSide>();
+  let shownNames: ShownName[] = [];
+  /** Where each name was written last: a pan keeps the names where they are while their places stay free. */
+  const nameMemory = new Map<number, RememberedName>();
+  let hiddenNames: number[] = [];
+  let markerRects = new Map<number, ScreenRect>();
+  let cityRects = new Map<number, ScreenRect>();
   const lastView = new Float64Array(39);
 
   const cityKey = (label: CityLabel): string => `c:${label.color}:${label.name}`;
@@ -377,7 +403,9 @@ export function createLabels(): Labels {
       layoutDirty = true;
     },
     setNames(next) {
-      names = next;
+      // the larger territories choose their place first
+      nameMemory.clear();
+      names = next.slice().sort((a, b) => b.placement.hexes - a.placement.hexes || a.placement.polity - b.placement.polity);
       atlasDirty = true;
       layoutDirty = true;
     },
@@ -388,6 +416,18 @@ export function createLabels(): Labels {
     },
     get citySides() {
       return citySides;
+    },
+    get shownNames() {
+      return shownNames;
+    },
+    get hiddenNames() {
+      return hiddenNames;
+    },
+    get markerRects() {
+      return markerRects;
+    },
+    get cityRects() {
+      return cityRects;
     },
     update(camera, width, height, zoom, political, labelView) {
       // the same view, the same labels and the same pieces: nothing to do
@@ -404,11 +444,15 @@ export function createLabels(): Labels {
         labelView.cityMarkerHalf,
         0,
       ];
+      let viewChanged = false;
       for (let i = 0; i < view.length; i++) {
+        if (lastView[i] !== view[i]) viewChanged = true;
         if (lastView[i] !== view[i]) same = false;
         lastView[i] = view[i] as number;
       }
       if (same) return shown;
+      /** The view itself changed: the camera is on its way. */
+      const moving = viewChanged;
       layoutDirty = false;
       if (atlasDirty) rebuildAtlas();
 
@@ -471,93 +515,110 @@ export function createLabels(): Labels {
         });
       };
 
-      const politicalNames = political >= POLITICAL_NAMES_FROM;
-      if (politicalNames) {
-        const alpha = Math.min(1, (political - POLITICAL_NAMES_FROM) / 0.3 + 0.25);
-        for (const label of names) {
-          const slot = slots.get(nameKey(label));
-          const { placement } = label;
-          const centre = project(placement.x, label.y, placement.z);
-          if (slot === undefined || centre === null) continue;
-          // as large as the territory allows, within what is readable
-          const pixel = perPixel * centre.depth;
-          const fitted = fitName(placement, slot.width / slot.height);
-          const tall = Math.min(Math.max(fitted.height, NAME_MIN_HEIGHT * pixel), NAME_MAX_HEIGHT * pixel);
-          const wide = (tall * slot.width) / slot.height;
-          // written so that it reads from left to right on screen
-          let dx = Math.cos(placement.angle);
-          let dz = Math.sin(placement.angle);
-          if (dx * right.x + dz * right.z < 0) {
-            dx = -dx;
-            dz = -dz;
-          }
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          let visible = true;
-          for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-            const corner = project(
-              placement.x + (dx * a * wide) / 2 + (dz * b * tall) / 2,
-              label.y,
-              placement.z + (dz * a * wide) / 2 - (dx * b * tall) / 2,
-            );
-            if (corner === null) {
-              visible = false;
-              break;
-            }
-            minX = Math.min(minX, corner.x);
-            maxX = Math.max(maxX, corner.x);
-            minY = Math.min(minY, corner.y);
-            maxY = Math.max(maxY, corner.y);
-          }
-          const box = { minX, minY, maxX, maxY, priority: PRIORITY_POLITICAL + Math.min(placement.hexes, 900) };
-          if (!visible || !onScreen(box)) continue;
-          boxes.push(box);
-          candidates.push({
-            slot,
-            opacity: alpha,
-            place() {
-              xAxis.set(dx * wide, 0, dz * wide);
-              yAxis.set(dz * tall, 0, -dx * tall);
-              zAxis.set(0, 1, 0);
-              matrix.makeBasis(xAxis, yAxis, zAxis);
-              matrix.setPosition(placement.x, label.y, placement.z);
-            },
-          });
-        }
-      }
-      // city names fade as the political map comes up
-      const cityAlpha = Math.min(1, Math.max(0, 1 - (political - 0.15) / (POLITICAL_NAMES_FROM - 0.15)));
-      // the characters of the pieces in view: no city label may cover one
+      // what stands on the board, on screen: the pieces with their characters, and the cities
       const pixelsPerUnit = 1 / perPixel;
+      const near = (rect: ScreenRect): boolean =>
+        rect.maxX > -200 && rect.minX < width + 200 && rect.maxY > -200 && rect.minY < height + 200;
       const characters: ScreenRect[] = [];
       const garrisons = new Map<number, DrawnMarker>();
+      const pieceRects = new Map<number, ScreenRect>();
       for (const marker of labelView.markers) {
         garrisons.set(marker.hex, marker);
         const rect = characterRect(project, pixelsPerUnit, marker);
-        if (rect !== null && rect.maxX > -200 && rect.minX < width + 200 && rect.maxY > -200 && rect.minY < height + 200) {
-          characters.push(rect);
-        }
+        if (rect === null || !near(rect)) continue;
+        characters.push(rect);
+        const whole = pieceRect(project, pixelsPerUnit, marker);
+        if (whole !== null) pieceRects.set(marker.id, whole);
       }
       const asMarkers = labelView.cityMarkerShare >= 0.5;
+      const cityAt = new Map<number, ScreenRect>();
+      const buildings: ScreenRect[] = [];
+      for (const label of cities) {
+        // the city as drawn: its marker, which lies north of the middle of the hex, or its houses
+        const half = labelView.cityMarkerHalf * (label.tier === CityTier.Capital ? CAPITAL_MARKER_FACTOR : 1);
+        const city = asMarkers
+          ? squareRect(project, label.x, label.y, label.z - half, half)
+          : discRect(
+              project,
+              { x: label.x, y: label.y, z: label.z + label.footprint.z, radius: label.footprint.halfWidth, radiusZ: label.footprint.halfDepth },
+              label.height,
+            );
+        if (city === null || !near(city)) continue;
+        cityAt.set(label.hex, city);
+        buildings.push(city);
+      }
+      markerRects = pieceRects;
+      cityRects = cityAt;
+
+      // the turn markers of a path come first: nothing may cover them
+      markers.forEach((label, i) => {
+        billboard(markerKey(label), label.x, label.y, label.z, MARKER_HEIGHT, -MARKER_HEIGHT / 2, PRIORITY_MARKER - i, 1);
+      });
+
+      const politicalNames = political >= POLITICAL_NAMES_FROM;
+      /** Labels that are shown whatever the others do: the names of the polities, which have found their own free places. */
+      const fixed: Candidate[] = [];
+      const written: ShownName[] = [];
+      const unwritten: number[] = [];
+      if (politicalNames) {
+        const alpha = Math.min(1, (political - POLITICAL_NAMES_FROM) / 0.3 + 0.25);
+        // a name keeps off every piece, stack and city, off the turn markers and off the names placed before it
+        const flat = Math.hypot(right.x, right.z) || 1;
+        const requests: { placement: NamePlacement; aspect: number; slot: Slot }[] = [];
+        for (const label of names) {
+          const slot = slots.get(nameKey(label));
+          if (slot !== undefined) requests.push({ placement: label.placement, aspect: slot.width / slot.height, slot });
+        }
+        const laidOut = layOutNames(
+          requests,
+          [...pieceRects.values(), ...buildings, ...boxes],
+          {
+            project,
+            perPixel,
+            rightX: right.x / flat,
+            rightZ: right.z / flat,
+            hexSize: labelView.hexSize,
+            groundY: labelView.groundY,
+            memory: nameMemory,
+            hurry: moving,
+            width,
+            height,
+          },
+          { min: NAME_MIN_HEIGHT, max: NAME_MAX_HEIGHT, floor: NAME_FLOOR_HEIGHT },
+        );
+        unwritten.push(...laidOut.hidden);
+        // names that were not looked for while the camera moved are looked for in the next frame
+        if (laidOut.skipped > 0) layoutDirty = true;
+        laidOut.sites.forEach((site, i) => {
+          if (site === null) return;
+          const { placement, slot } = requests[i] as (typeof requests)[number];
+          written.push({ polity: placement.polity, corners: site.quad.corners, where: site.where });
+          fixed.push({
+            slot,
+            opacity: alpha,
+            place() {
+              xAxis.set(site.dx * site.wide, 0, site.dz * site.wide);
+              yAxis.set(site.dz * site.tall, 0, -site.dx * site.tall);
+              zAxis.set(0, 1, 0);
+              matrix.makeBasis(xAxis, yAxis, zAxis);
+              matrix.setPosition(site.x, site.y, site.z);
+            },
+          });
+        });
+      }
+      shownNames = written;
+      hiddenNames = unwritten;
+      // city names fade as the political map comes up
+      const cityAlpha = Math.min(1, Math.max(0, 1 - (political - 0.15) / (POLITICAL_NAMES_FROM - 0.15)));
       const sides = new Map<number, LabelSide>();
       if (cityAlpha > 0.01) {
         for (const label of cities) {
           if (!cityLabelShown(label.tier, zoom, politicalNames)) continue;
           const slot = slots.get(cityKey(label));
           const at = project(label.x, label.y, label.z);
-          if (slot === undefined || at === null) continue;
+          const city = cityAt.get(label.hex);
+          if (slot === undefined || at === null || city === undefined) continue;
           // what the label names: the city (or its marker) together with the piece before its gate
-          const half = labelView.cityMarkerHalf * (label.tier === CityTier.Capital ? CAPITAL_MARKER_FACTOR : 1);
-          const city = asMarkers
-            ? discRect(project, { x: label.x, y: label.y, z: label.z - half, radius: half })
-            : discRect(
-                project,
-                { x: label.x, y: label.y, z: label.z + label.footprint.z, radius: label.footprint.halfWidth, radiusZ: label.footprint.halfDepth },
-                label.height,
-              );
-          if (city === null) continue;
           const garrison = garrisons.get(label.hex);
           let around = city;
           if (garrison !== undefined) {
@@ -566,7 +627,8 @@ export function createLabels(): Labels {
             around = unionRect(around, discRect(project, { ...garrison, y: garrison.y - garrison.height }));
           }
           const widthPixels = (CITY_HEIGHT * slot.width) / slot.height;
-          const placed = placeCityLabel(around, widthPixels, CITY_HEIGHT, characters);
+          // off the characters of the pieces, and off the houses of the other cities
+          const placed = placeCityLabel(around, widthPixels, CITY_HEIGHT, characters, 3, buildings, city);
           if (placed === null) continue;
           const box = { ...placed.rect, priority: cityLabelPriority(label.tier, label.population) };
           if (!onScreen(box)) continue;
@@ -594,16 +656,13 @@ export function createLabels(): Labels {
           });
         }
       }
-      markers.forEach((label, i) => {
-        billboard(markerKey(label), label.x, label.y, label.z, MARKER_HEIGHT, -MARKER_HEIGHT / 2, PRIORITY_MARKER - i, 1);
-      });
 
       const keep = declutter(boxes);
       const regions = geometry.getAttribute('labelRegion') as InstancedBufferAttribute;
       const opacities = geometry.getAttribute('labelOpacity') as InstancedBufferAttribute;
       let count = 0;
-      candidates.forEach((candidate, i) => {
-        if (keep[i] !== true) return;
+      const shownCandidates = fixed.concat(candidates.filter((_, i) => keep[i] === true));
+      shownCandidates.forEach((candidate) => {
         candidate.place();
         mesh.setMatrixAt(count, matrix);
         const { slot } = candidate;

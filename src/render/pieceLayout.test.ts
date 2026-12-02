@@ -3,11 +3,14 @@ import { hexToWorld, worldToHex } from '../shared/hex.ts';
 import { cameraLimits, politicalShare, zoomFraction } from './cameraRig.ts';
 import { PIECE_RADIUS } from './pieceShape.ts';
 import {
+  COVER_WITHIN,
   GARRISON_OFFSET,
   GARRISON_SCALE,
   MIN_MARKER_PIXELS,
   MIN_PIECE_PIXELS,
+  charactersClear,
   garrisonZoomScale,
+  layOutMarkers,
   leastPiecePixels,
   markerShare,
   pieceFit,
@@ -15,6 +18,7 @@ import {
   pieceScreenDiameter,
   pieceStrength,
   pieceZoomScale,
+  settleMarkers,
   spreadMarkers,
   stackCountText,
   stackPieces,
@@ -235,5 +239,101 @@ describe('the garrison’s place', () => {
     expect(south).toBeGreaterThan(PIECE_RADIUS * (1 + GARRISON_SCALE));
     // the whole piece is on the hex: its far edge is short of the corner
     expect(GARRISON_OFFSET + PIECE_RADIUS * GARRISON_SCALE).toBeLessThan(1);
+  });
+});
+
+describe('layOutMarkers', () => {
+  /** Every piece is drawn, in a stack or by itself, or is among the hidden ones: exactly once. */
+  function expectAccounted(pieces: readonly Standing[], layout: { markers: readonly { members: readonly number[]; count: number }[]; hidden: readonly number[] }): void {
+    const seen = layout.markers.flatMap((marker) => marker.members).concat(layout.hidden);
+    expect(seen.slice().sort((a, b) => a - b)).toEqual(pieces.map((piece) => piece.id).sort((a, b) => a - b));
+    for (const marker of layout.markers) expect(marker.count).toBe(marker.members.length);
+  }
+
+  it('changes nothing where no marker covers another', () => {
+    const pieces = [standing(1, 3, 3, 0), standing(2, 9, 3, 1), standing(3, 3, 9, 2)];
+    const radius = PIECE_RADIUS * 2.5;
+    const stacks = stackPieces(pieces, radius);
+    expect(charactersClear(stacks, radius)).toBe(true);
+    expect(settleMarkers(spreadMarkers(stacks, radius), stacks, radius)).toEqual({ markers: stacks, hidden: [] });
+  });
+
+  it('tells when a marker covers the character of another', () => {
+    const radius = 2;
+    expect(charactersClear([{ x: 0, z: 0 }, { x: COVER_WITHIN * radius + 0.01, z: 0 }], radius)).toBe(true);
+    expect(charactersClear([{ x: 0, z: 0 }, { x: COVER_WITHIN * radius - 0.01, z: 0 }], radius)).toBe(false);
+    expect(charactersClear([{ x: 0, z: 0 }, { x: 1, z: 1 }, { x: 50, z: 50 }], radius)).toBe(false);
+  });
+
+  it('keeps every drawn character readable where three owners meet, and hides nobody', () => {
+    for (const scale of [2.5, 3.3, 5, 6.9, 9, 12]) {
+      const radius = PIECE_RADIUS * scale;
+      const pieces = [standing(1, 5, 5, 0, 3), standing(2, 6, 5, 1, 2), standing(3, 5, 6, 2, 1)];
+      const layout = layOutMarkers(pieces, radius);
+      expect(charactersClear(layout.markers, radius), `scale ${scale}`).toBe(true);
+      expect(layout.hidden).toEqual([]);
+      expect(layout.markers).toHaveLength(3);
+    }
+  });
+
+  it('keeps every drawn character readable in a knot of seven owners, at every zoom', () => {
+    // a hex and the six around it, each with a piece of another owner
+    const around = [[5, 5], [6, 5], [4, 5], [5, 4], [6, 4], [5, 6], [6, 6]] as const;
+    for (const scale of [1.9, 2.5, 3.3, 5, 6.9, 9, 12]) {
+      const radius = PIECE_RADIUS * scale;
+      const pieces = around.map(([col, row], i) => standing(i + 1, col, row, i, 10 - i));
+      const layout = layOutMarkers(pieces, radius);
+      expect(charactersClear(layout.markers, radius), `scale ${scale}`).toBe(true);
+      expectAccounted(pieces, layout);
+      // the strongest is drawn where it stands or near it
+      const strongest = layout.markers.find((marker) => marker.id === 1);
+      expect(strongest).toBeDefined();
+      expect(Math.hypot(strongest!.x - pieces[0]!.x, strongest!.z - pieces[0]!.z)).toBeLessThanOrEqual(radius * 0.95 + 1e-9);
+      // room is found for most of them
+      expect(layout.markers.length).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it('keeps every drawn character readable on a crowded board of six owners, from the first marker to the farthest zoom', () => {
+    const pieces: Standing[] = [];
+    let id = 0;
+    for (let row = 0; row < 18; row++) {
+      for (let col = 0; col < 18; col++) {
+        if ((col * 7 + row * 13) % 4 === 0) continue;
+        pieces.push(standing(id++, col, row, (col * 3 + row * 5) % 6, (col * 31 + row * 17) % 11));
+      }
+    }
+    let scale = 1.05;
+    while (scale < 14) {
+      const radius = PIECE_RADIUS * scale;
+      const layout = layOutMarkers(pieces, radius);
+      expect(charactersClear(layout.markers, radius), `scale ${scale}`).toBe(true);
+      expectAccounted(pieces, layout);
+      // no marker of one owner is drawn twice for the same pieces, and the drawn piece leads its stack
+      for (const marker of layout.markers) expect(marker.members[0]).toBe(marker.id);
+      scale *= 1.03 ** 4;
+    }
+  });
+
+  it('lets the weaker marker give way: it joins a stack of its owner, or is not drawn', () => {
+    // two owners interleaved along a line, far more of them than there is room for at this zoom
+    const pieces: Standing[] = [];
+    for (let col = 0; col < 12; col++) pieces.push(standing(col, col, 4, col % 2, col));
+    const radius = PIECE_RADIUS * 14;
+    const layout = layOutMarkers(pieces, radius);
+    expect(charactersClear(layout.markers, radius)).toBe(true);
+    expectAccounted(pieces, layout);
+    expect(layout.markers.length).toBeLessThan(pieces.length);
+    // both owners are still on the board
+    expect(new Set(layout.markers.map((marker) => marker.polity)).size).toBe(2);
+  });
+
+  it('gives the same layout whatever the order of the pieces', () => {
+    const pieces: Standing[] = [];
+    for (let i = 0; i < 40; i++) pieces.push(standing(i, (i * 7) % 9, (i * 5) % 8, i % 4, (i * 3) % 7));
+    const unique = pieces.filter((piece, i) => pieces.findIndex((other) => other.x === piece.x && other.z === piece.z) === i);
+    const radius = PIECE_RADIUS * 5;
+    const byId = (layout: { markers: { id: number }[] }) => layout.markers.slice().sort((a, b) => a.id - b.id);
+    expect(byId(layOutMarkers(unique.slice().reverse(), radius))).toEqual(byId(layOutMarkers(unique, radius)));
   });
 });

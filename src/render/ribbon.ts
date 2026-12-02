@@ -359,6 +359,123 @@ export function riverLine(course: RiverCourse, size: number, spacing: number): R
   };
 }
 
+/** The neighbours of a hex that are in a set of hexes. */
+function neighboursIn(map: MapData, hexes: ReadonlySet<number>, hex: number): number[] {
+  const { col, row } = indexToOffset(hex, map.width);
+  const out: number[] = [];
+  const odd = row & 1;
+  const around = [
+    [col + 1, row],
+    [col - 1, row],
+    [col + odd, row - 1],
+    [col + odd - 1, row - 1],
+    [col + odd, row + 1],
+    [col + odd - 1, row + 1],
+  ] as const;
+  for (const [c, r] of around) {
+    if (c < 0 || c >= map.width || r < 0 || r >= map.height) continue;
+    const index = r * map.width + c;
+    if (hexes.has(index)) out.push(index);
+  }
+  return out;
+}
+
+const edgeKey = (a: number, b: number): string => (a < b ? `${a}:${b}` : `${b}:${a}`);
+
+/**
+ * Which joins between neighbouring road hexes are drawn. Where road hexes
+ * lie in a row, all of them are: a road is a line through its hexes. Where
+ * they lie side by side, as around a city whose every field has a road,
+ * joining all neighbours would draw a lattice of triangles; there only the
+ * joins of a tree are drawn that grows outwards from the cities (`hubs`),
+ * straight on where it can, and one join between the trees of two cities
+ * where they meet. Every road hex stays on a drawn road, and every city
+ * stays joined to the cities it has a road to.
+ *
+ * @returns the joins drawn, as keys `"a:b"` with `a < b`.
+ */
+export function roadLinks(map: MapData, hexes: ReadonlySet<number>, hubs: ReadonlySet<number> = new Set()): Set<string> {
+  const layout = map.projection.hexLayout;
+  const sorted = [...hexes].sort((a, b) => a - b);
+  const neighbours = new Map<number, number[]>();
+  for (const hex of sorted) neighbours.set(hex, neighboursIn(map, hexes, hex).sort((a, b) => a - b));
+  const around = (hex: number): number[] => neighbours.get(hex) as number[];
+
+  // trees: from all cities at once, then from the first hex of every network without a city
+  const depth = new Map<number, number>();
+  const root = new Map<number, number>();
+  const parent = new Map<number, number>();
+  const grow = (starts: readonly number[]): void => {
+    let frontier = starts.slice();
+    for (const hex of frontier) {
+      depth.set(hex, 0);
+      root.set(hex, hex);
+    }
+    while (frontier.length > 0) {
+      const next: number[] = [];
+      for (const hex of frontier) {
+        for (const other of around(hex)) {
+          if (depth.has(other)) continue;
+          depth.set(other, (depth.get(hex) as number) + 1);
+          next.push(other);
+        }
+      }
+      // of the hexes one step nearer, the one that carries the road straight on; else the first
+      for (const hex of next) {
+        const p = hexToWorld(indexToOffset(hex, map.width), layout);
+        let best = -1;
+        let straight = false;
+        for (const other of around(hex)) {
+          if (depth.get(other) !== (depth.get(hex) as number) - 1 || !root.has(other)) continue;
+          const before = parent.get(other);
+          let line = false;
+          if (before !== undefined) {
+            const q = hexToWorld(indexToOffset(other, map.width), layout);
+            const r = hexToWorld(indexToOffset(before, map.width), layout);
+            line = (p.x - q.x) * (q.x - r.x) + (p.z - q.z) * (q.z - r.z) > 0.99 * 3 * layout.size * layout.size;
+          }
+          if (best === -1 || (line && !straight)) {
+            best = other;
+            straight = line;
+          }
+        }
+        parent.set(hex, best);
+        root.set(hex, root.get(best) as number);
+      }
+      frontier = next;
+    }
+  };
+  grow(sorted.filter((hex) => hubs.has(hex)));
+  for (const hex of sorted) if (!depth.has(hex)) grow([hex]);
+
+  const links = new Set<string>();
+  for (const [hex, towards] of parent) links.add(edgeKey(hex, towards));
+  /** The best join between two trees so far, by the pair of their roots. */
+  const meets = new Map<string, { key: string; cost: number }>();
+  for (const hex of sorted) {
+    for (const other of around(hex)) {
+      if (other < hex) continue;
+      const key = edgeKey(hex, other);
+      if (links.has(key)) continue;
+      // a join that closes no triangle is a stretch of a road of its own: a ring road, a second way round
+      const others = around(other);
+      if (!around(hex).some((third) => others.includes(third))) {
+        links.add(key);
+        continue;
+      }
+      const rootA = root.get(hex) as number;
+      const rootB = root.get(other) as number;
+      if (rootA === rootB) continue;
+      const pair = edgeKey(rootA, rootB);
+      const cost = (depth.get(hex) as number) + (depth.get(other) as number);
+      const known = meets.get(pair);
+      if (known === undefined || cost < known.cost) meets.set(pair, { key, cost });
+    }
+  }
+  for (const { key } of meets.values()) links.add(key);
+  return links;
+}
+
 /**
  * Lines through the centres of neighbouring hexes that are both in `hexes`:
  * every pair of neighbours is joined once, and runs of hexes with exactly
@@ -372,30 +489,11 @@ export function networkCourses(
   joins: (a: number, b: number) => boolean = () => true,
 ): Course[] {
   const layout = map.projection.hexLayout;
-  const neighboursOf = (hex: number): number[] => {
-    const { col, row } = indexToOffset(hex, map.width);
-    const out: number[] = [];
-    const odd = row & 1;
-    const around = [
-      [col + 1, row],
-      [col - 1, row],
-      [col + odd, row - 1],
-      [col + odd - 1, row - 1],
-      [col + odd, row + 1],
-      [col + odd - 1, row + 1],
-    ] as const;
-    for (const [c, r] of around) {
-      if (c < 0 || c >= map.width || r < 0 || r >= map.height) continue;
-      const index = r * map.width + c;
-      if (hexes.has(index) && joins(hex, index)) out.push(index);
-    }
-    return out;
-  };
+  const neighboursOf = (hex: number): number[] => neighboursIn(map, hexes, hex).filter((index) => joins(hex, index));
   const links = new Map<number, number[]>();
   for (const hex of hexes) links.set(hex, neighboursOf(hex));
 
   const used = new Set<string>();
-  const edgeKey = (a: number, b: number): string => (a < b ? `${a}:${b}` : `${b}:${a}`);
   const courses: Course[] = [];
   const centre = (hex: number): WorldPoint => hexToWorld(indexToOffset(hex, map.width), layout);
   const walk = (start: number, next: number): void => {
@@ -434,9 +532,12 @@ export interface RoadCourse {
 /**
  * The lines of a road network (`roads`: hex index to 1 for a road, 2 for a
  * railway). Two neighbouring hexes are joined by a railway if both carry
- * one, and by a road otherwise; every such join is drawn exactly once.
+ * one, and by a road otherwise; every join that is drawn ({@link roadLinks})
+ * is drawn exactly once.
+ *
+ * @param hubs the hexes of the cities, from which the roads run out.
  */
-export function roadCourses(map: MapData, roads: ReadonlyMap<number, number>): RoadCourse[] {
+export function roadCourses(map: MapData, roads: ReadonlyMap<number, number>, hubs: ReadonlySet<number> = new Set()): RoadCourse[] {
   const count = map.width * map.height;
   const all = new Set<number>();
   const rails = new Set<number>();
@@ -445,9 +546,11 @@ export function roadCourses(map: MapData, roads: ReadonlyMap<number, number>): R
     if (level === 1 || level === 2) all.add(hex);
     if (level === 2) rails.add(hex);
   }
+  const links = roadLinks(map, all, hubs);
+  const drawn = (a: number, b: number): boolean => links.has(edgeKey(a, b));
   const out: RoadCourse[] = [];
-  for (const course of networkCourses(map, rails)) out.push({ course, level: 2 });
-  for (const course of networkCourses(map, all, (a, b) => !(rails.has(a) && rails.has(b)))) out.push({ course, level: 1 });
+  for (const course of networkCourses(map, rails, drawn)) out.push({ course, level: 2 });
+  for (const course of networkCourses(map, all, (a, b) => drawn(a, b) && !(rails.has(a) && rails.has(b)))) out.push({ course, level: 1 });
   return out;
 }
 

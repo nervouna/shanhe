@@ -202,7 +202,7 @@ export function stackPieces(pieces: readonly Standing[], radius: number): StackM
 const SPREAD_APART = 1.7;
 /** A marker is drawn at most this far from where its piece stands, in radii. */
 const SPREAD_LIMIT = 0.95;
-const SPREAD_ROUNDS = 5;
+const SPREAD_ROUNDS = 8;
 
 /**
  * Moves markers apart that would cover each other's characters: what is
@@ -274,6 +274,189 @@ export function spreadMarkers(markers: readonly StackMarker[], radius: number): 
     if (!moved) break;
   }
   return markers.map((marker, i) => ({ ...marker, x: x[i] as number, z: z[i] as number }));
+}
+
+/**
+ * Two markers whose middles are nearer than this, in radii, cover each
+ * other's characters: the character lies in a square of 0.45 of the radius
+ * around the middle, whose corner the disc of the other marker then reaches.
+ */
+export const COVER_WITHIN = 1.65;
+/** A marker that finds no room where it stands looks for a free place this far around, in radii. */
+const SETTLE_REACH = 2.4;
+const SETTLE_STEP = 0.4;
+const SETTLE_AROUND = 12;
+/** A marker without a free place joins a stack of its owner that stands this near, in radii. */
+const JOIN_WITHIN = 3.4;
+
+/** What is drawn of the pieces at a zoom, and what is not. */
+export interface MarkerLayout {
+  readonly markers: StackMarker[];
+  /** Pieces that are not drawn at this zoom: no room was left for their marker. */
+  readonly hidden: number[];
+}
+
+/** Whether no marker's disc reaches the character of another: every drawn character can be read. */
+export function charactersClear(markers: readonly { readonly x: number; readonly z: number }[], radius: number): boolean {
+  const within = COVER_WITHIN * radius - 1e-9;
+  const cellOf = (v: number): number => Math.floor(v / (COVER_WITHIN * radius));
+  const cells = new Map<string, { readonly x: number; readonly z: number }[]>();
+  for (const marker of markers) {
+    const cx = cellOf(marker.x);
+    const cz = cellOf(marker.z);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (const other of cells.get(`${cx + dx}:${cz + dz}`) ?? []) {
+          if (Math.hypot(other.x - marker.x, other.z - marker.z) < within) return false;
+        }
+      }
+    }
+    const key = `${cx}:${cz}`;
+    const list = cells.get(key);
+    if (list === undefined) cells.set(key, [marker]);
+    else list.push(marker);
+  }
+  return true;
+}
+
+/**
+ * Makes sure that no marker covers the character of another, where
+ * {@link spreadMarkers} could not: in a knot of several owners, or on a
+ * crowded board at the farthest zoom, where a marker is several hexes wide.
+ *
+ * The markers that are still too near to another are placed again one by
+ * one, the larger stacks and the stronger pieces first: where it is, else
+ * where its piece stands, else at the nearest free place around that, up to
+ * {@link SETTLE_REACH} radii away. A marker that finds none joins the
+ * nearest stack of its owner; and if there is none either, it is not drawn
+ * at this zoom. Afterwards {@link charactersClear} holds.
+ *
+ * @param spread the markers where {@link spreadMarkers} put them.
+ * @param homes the same markers, in the same order, where their pieces stand.
+ * @param strength of a marker's drawn piece, by its id.
+ */
+export function settleMarkers(
+  spread: readonly StackMarker[],
+  homes: readonly StackMarker[],
+  radius: number,
+  strength: (id: number) => number = () => 0,
+): MarkerLayout {
+  const cover = COVER_WITHIN * radius;
+  const apart = SPREAD_APART * radius;
+  const cellOf = (v: number): number => Math.floor(v / apart);
+  const cells = new Map<string, number[]>();
+  const x = spread.map((marker) => marker.x);
+  const z = spread.map((marker) => marker.z);
+  const insert = (i: number): void => {
+    const key = `${cellOf(x[i] as number)}:${cellOf(z[i] as number)}`;
+    const list = cells.get(key);
+    if (list === undefined) cells.set(key, [i]);
+    else list.push(i);
+  };
+  /** The nearest marker of the grid within `reach` of a point that `accept` lets through, or -1. */
+  const nearest = (px: number, pz: number, reach: number, accept: (i: number) => boolean): number => {
+    const span = Math.ceil(reach / apart);
+    const cx = cellOf(px);
+    const cz = cellOf(pz);
+    let best = -1;
+    let bestDistance = reach;
+    for (let dz = -span; dz <= span; dz++) {
+      for (let dx = -span; dx <= span; dx++) {
+        for (const i of cells.get(`${cx + dx}:${cz + dz}`) ?? []) {
+          const distance = Math.hypot((x[i] as number) - px, (z[i] as number) - pz);
+          if (distance < bestDistance && accept(i)) {
+            best = i;
+            bestDistance = distance;
+          }
+        }
+      }
+    }
+    return best;
+  };
+
+  // the markers that are too near to another
+  spread.forEach((_, i) => insert(i));
+  const loose: number[] = [];
+  spread.forEach((_, i) => {
+    if (nearest(x[i] as number, z[i] as number, cover - 1e-9, (j) => j !== i) !== -1) loose.push(i);
+  });
+  if (loose.length === 0) return { markers: spread.slice(), hidden: [] };
+
+  cells.clear();
+  const isLoose = new Set(loose);
+  spread.forEach((_, i) => {
+    if (!isLoose.has(i)) insert(i);
+  });
+  const counts = spread.map((marker) => marker.count);
+  const members = spread.map((marker) => marker.members.slice());
+  const gone = new Set<number>();
+  const hidden: number[] = [];
+  loose.sort((a, b) => {
+    const ma = spread[a] as StackMarker;
+    const mb = spread[b] as StackMarker;
+    return mb.count - ma.count || strength(mb.id) - strength(ma.id) || ma.id - mb.id;
+  });
+  const free = (px: number, pz: number): boolean => nearest(px, pz, apart - 1e-9, () => true) === -1;
+  for (const i of loose) {
+    const marker = spread[i] as StackMarker;
+    const home = homes[i] as StackMarker;
+    let place: { x: number; z: number } | null = null;
+    if (free(marker.x, marker.z)) place = { x: marker.x, z: marker.z };
+    else if (free(home.x, home.z)) place = { x: home.x, z: home.z };
+    else {
+      // around where its piece stands, nearest first, beginning on the side it was pushed to
+      const pushed = Math.hypot(marker.x - home.x, marker.z - home.z);
+      const first = pushed > 1e-6 ? Math.atan2(marker.z - home.z, marker.x - home.x) : ((marker.id * 137.5) % 360) * (Math.PI / 180);
+      for (let ring = 1; ring * SETTLE_STEP <= SETTLE_REACH + 1e-9 && place === null; ring++) {
+        const away = ring * SETTLE_STEP * radius;
+        for (let k = 0; k < SETTLE_AROUND; k++) {
+          // to both sides of the first direction in turn
+          const turn = ((k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) * Math.PI * 2) / SETTLE_AROUND;
+          const px = home.x + Math.cos(first + turn) * away;
+          const pz = home.z + Math.sin(first + turn) * away;
+          if (free(px, pz)) {
+            place = { x: px, z: pz };
+            break;
+          }
+        }
+      }
+    }
+    if (place !== null) {
+      x[i] = place.x;
+      z[i] = place.z;
+      insert(i);
+      continue;
+    }
+    gone.add(i);
+    const stack = nearest(home.x, home.z, JOIN_WITHIN * radius, (j) => (spread[j] as StackMarker).polity === marker.polity);
+    if (stack === -1) {
+      hidden.push(...(members[i] as number[]));
+    } else {
+      counts[stack] = (counts[stack] as number) + (counts[i] as number);
+      (members[stack] as number[]).push(...(members[i] as number[]));
+    }
+  }
+  const markers: StackMarker[] = [];
+  spread.forEach((marker, i) => {
+    if (gone.has(i)) return;
+    markers.push({ ...marker, x: x[i] as number, z: z[i] as number, count: counts[i] as number, members: members[i] as number[] });
+  });
+  return { markers, hidden };
+}
+
+/**
+ * What is drawn for the pieces at a zoom: stacks per owner
+ * ({@link stackPieces}), room between the markers of different owners
+ * ({@link spreadMarkers}), and a free place for every marker that is drawn
+ * ({@link settleMarkers}).
+ *
+ * @param radius of a piece as drawn, in world units.
+ */
+export function layOutMarkers(pieces: readonly Standing[], radius: number): MarkerLayout {
+  const stacks = stackPieces(pieces, radius);
+  const strengths = new Map<number, number>();
+  for (const piece of pieces) strengths.set(piece.id, piece.strength);
+  return settleMarkers(spreadMarkers(stacks, radius), stacks, radius, (id) => strengths.get(id) ?? 0);
 }
 
 /** The text of the count on a stack: at most two digits. */

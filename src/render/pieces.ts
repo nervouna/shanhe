@@ -67,11 +67,10 @@ import {
   GARRISON_OFFSET,
   garrisonZoomScale,
   markerShare,
+  layOutMarkers,
   pieceHeightScale,
   pieceStrength,
-  spreadMarkers,
   stackCountText,
-  stackPieces,
 } from './pieceLayout.ts';
 import type { StackMarker, Standing } from './pieceLayout.ts';
 import { PIECE_AROUND, PIECE_HEIGHT, PIECE_RADIUS, pieceCasterMesh, pieceOutline } from './pieceShape.ts';
@@ -112,6 +111,8 @@ export interface DrawnMarker {
   readonly id: number;
   /** The hex that unit stands on. */
   readonly hex: number;
+  /** The polity it belongs to. */
+  readonly polity: number;
   /** The middle of the top face. */
   readonly x: number;
   readonly y: number;
@@ -144,14 +145,21 @@ export interface Pieces {
    * the board (`pieceFit`), and lays the pieces out again if it changed:
    * their size, stacks, the room markers make for each other, and their
    * height over the ground.
+   *
+   * @param hover how high grown pieces float over the ground, in world units: as high as the rivers and
+   * roads do from that distance (`groundLines.ts`), which would otherwise be drawn across their faces.
    */
-  setFit(fit: number): void;
+  setFit(fit: number, hover?: number): void;
   /** The factor now in use. */
   readonly zoom: number;
   /** What is drawn: one entry per piece or stack, where it is drawn. The list is replaced whenever it changes. */
   readonly markers: readonly DrawnMarker[];
   /** Of {@link Pieces.markers}, how many stand for more than one piece. */
   readonly stacks: number;
+  /** Pieces that are not drawn at this zoom, because no room was left for their marker (`settleMarkers`). */
+  readonly hidden: number;
+  /** The characters of the pieces: the texture the pieces are drawn from, the canvas it is made from, and how many it holds. */
+  readonly glyphAtlas: { readonly texture: Texture; readonly canvas: HTMLCanvasElement; readonly glyphs: number };
   /** Whether a unit with this id is on the board. */
   has(id: number): boolean;
   /** The hex a unit was placed on by `setUnits`, or `null`. */
@@ -180,10 +188,18 @@ const ATLAS_SIZE = 2048;
 const ATLAS_CELLS = 16;
 const GLYPH_FONT = '"Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif';
 
-/** A canvas of characters, drawn as they are first needed. */
+/**
+ * A canvas of characters, drawn as they are first needed.
+ *
+ * A character that is first used in the middle of a game is drawn into its
+ * cell of the canvas, and the texture is marked as changed: with the next
+ * frame that draws a piece the whole canvas goes to the GPU again and its
+ * smaller copies are made anew, on both backends. However many characters a
+ * call adds, that is one upload.
+ */
 class GlyphAtlas {
   readonly texture: CanvasTexture;
-  private readonly canvas: HTMLCanvasElement;
+  readonly canvas: HTMLCanvasElement;
   private readonly context: CanvasRenderingContext2D;
   private readonly cells = new Map<string, number>();
 
@@ -222,6 +238,11 @@ class GlyphAtlas {
     context.fillText(character, x + size / 2, y + size * 0.54, size);
     this.texture.needsUpdate = true;
     return cell;
+  }
+
+  /** Characters drawn so far. */
+  get glyphs(): number {
+    return this.cells.size;
   }
 
   dispose(): void {
@@ -325,8 +346,11 @@ function createMaterial(atlas: GlyphAtlas, environment: Texture, marker: Uniform
   const glyphAt = (cell: Float, cx: number, cz: number, half: number): Float => {
     const local = vec2(g.x.sub(cx).div(half * 2).add(0.5), float(0.5).sub(g.z.sub(cz).div(half * 2)));
     const inBox = step(0, local.x).mul(step(local.x, 1)).mul(step(0, local.y)).mul(step(local.y, 1));
-    const cellX = float(cell.sub(floor(cell.div(ATLAS_CELLS)).mul(ATLAS_CELLS)));
-    const cellY = floor(cell.div(ATLAS_CELLS));
+    // the index reaches the pixel through interpolation, which may leave it a hair under the whole number:
+    // rounded first, or a cell at the start of a row (16, 32, ...) is looked up at the end of the row before
+    const index = floor(cell.add(0.5));
+    const cellY = floor(index.add(0.5).div(ATLAS_CELLS));
+    const cellX = float(index.sub(cellY.mul(ATLAS_CELLS)));
     // the canvas is flipped on upload: its top row is at v = 1
     const atlasUv = vec2(
       cellX.add(local.x).div(ATLAS_CELLS),
@@ -359,7 +383,7 @@ function createMaterial(atlas: GlyphAtlas, environment: Texture, marker: Uniform
   const tickColor = mix(color(0x16130f), color(0xf6ecc9), lit);
 
   // the count of a stack: a dark disc with a pale rim and the number in it
-  const stacked = step(0, effect.z);
+  const stacked = step(-0.5, effect.z);
   const fromBadge = float(length(g.xz.div(RADIUS).sub(vec2(BADGE_X, BADGE_Z))));
   const badge = float(1).sub(smoothstep(float(BADGE_RADIUS).sub(soft), float(BADGE_RADIUS).add(soft), fromBadge)).mul(top).mul(stacked);
   const badgeRim = smoothstep(float(BADGE_RADIUS - 0.07).sub(soft), float(BADGE_RADIUS - 0.07).add(soft), fromBadge);
@@ -521,6 +545,10 @@ export function createPieces(surface: Surface, environment: Texture): Pieces {
   let zoom = 1;
   let drawn: DrawnMarker[] = [];
   let stacks = 0;
+  let hidden = 0;
+  /** How high grown pieces float, as given with the fit, and as applied at the current zoom. */
+  let hoverGiven = 0;
+  let hover = 0;
 
   const standOn = (hex: number): PiecePose => {
     const p = hexToWorld(indexToOffset(hex, map.width), layout);
@@ -552,7 +580,7 @@ export function createPieces(surface: Surface, environment: Texture): Pieces {
     axis.set(pose.tiltZ ?? 0, 0, -(pose.tiltX ?? 1));
     if (axis.lengthSq() < 1e-9) axis.set(0, 0, -1);
     rotation.setFromAxisAngle(axis.normalize(), pose.tilt ?? 0);
-    matrix.compose(position.set(pose.x, pose.y, pose.z), rotation, scale.set(across, tall, across));
+    matrix.compose(position.set(pose.x, pose.y + hover, pose.z), rotation, scale.set(across, tall, across));
     mesh.setMatrixAt(slot.index, matrix);
     shade(slot.index, pose.x, pose.z, own * zoom);
   };
@@ -565,8 +593,9 @@ export function createPieces(surface: Surface, environment: Texture): Pieces {
     return {
       id: slot.unit.id,
       hex: slot.unit.hex,
+      polity: slot.unit.polity,
       x: pose.x,
-      y: pose.y + height,
+      y: pose.y + hover + height,
       z: pose.z,
       radius: RADIUS * layout.size * zoom * own,
       height,
@@ -577,6 +606,8 @@ export function createPieces(surface: Surface, environment: Texture): Pieces {
   /** Lays every piece out for the current zoom: stacks, the room markers make, heights. */
   const relayout = (): void => {
     version++;
+    // it comes in as the pieces turn into markers: near the ground a piece stands on its shade
+    hover = hoverGiven * markerShare(zoom);
     const effects = geometry.getAttribute('pieceEffect') as InstancedBufferAttribute;
     const radius = RADIUS * layout.size * zoom;
     const standing: Standing[] = [];
@@ -594,10 +625,19 @@ export function createPieces(surface: Surface, environment: Texture): Pieces {
     // on the board nothing overlaps: every piece is its own marker
     // before its city, a piece is smaller than in the field for as long as that is readable
     const garrisonOwn = garrisonZoomScale(fit) / zoom;
-    const markers: StackMarker[] =
+    const laidOut =
       zoom > 1
-        ? spreadMarkers(stackPieces(standing, radius), radius)
-        : standing.map((piece) => ({ id: piece.id, polity: piece.polity, x: piece.x, z: piece.z, count: 1, members: [piece.id] }));
+        ? layOutMarkers(standing, radius)
+        : {
+            markers: standing.map((piece): StackMarker => ({ id: piece.id, polity: piece.polity, x: piece.x, z: piece.z, count: 1, members: [piece.id] })),
+            hidden: [],
+          };
+    const markers = laidOut.markers;
+    hidden = laidOut.hidden.length;
+    for (const id of laidOut.hidden) {
+      // no room is left for it at this zoom: not drawn
+      place(slots.get(id) as Slot, { ...(stands.get(id) as PiecePose), scale: 0 });
+    }
     const next: DrawnMarker[] = [];
     stacks = 0;
     const top = HEIGHT * layout.size * pieceHeightScale(zoom);
@@ -619,8 +659,9 @@ export function createPieces(surface: Surface, environment: Texture): Pieces {
       next.push({
         id: marker.id,
         hex: slot.unit.hex,
+        polity: slot.unit.polity,
         x: marker.x,
-        y: y + top * own,
+        y: y + hover + top * own,
         z: marker.z,
         radius: radius * own,
         height: top * own,
@@ -658,12 +699,19 @@ export function createPieces(surface: Surface, environment: Texture): Pieces {
     get stacks() {
       return stacks;
     },
+    get hidden() {
+      return hidden;
+    },
+    get glyphAtlas() {
+      return { texture: atlas.texture, canvas: atlas.canvas, glyphs: atlas.glyphs };
+    },
     setCitySites(hexes) {
       citySites = hexes;
     },
-    setFit(next) {
+    setFit(next, float = 0) {
       const value = Number.isFinite(next) && next > 0 ? next : 0;
       if (value === fit) return;
+      hoverGiven = Math.max(0, float);
       // below 1 only the garrisons change, and only down to their own scale
       const same = Math.max(1, value) === zoom && garrisonZoomScale(value) === garrisonZoomScale(fit);
       fit = value;

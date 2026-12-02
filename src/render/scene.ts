@@ -351,12 +351,44 @@ export interface BoardMarker {
   readonly unit: number;
   /** The hex that unit stands on. */
   readonly hex: number;
+  /** The polity it belongs to. */
+  readonly polity: number;
   /** Where the piece is drawn, and its radius as drawn, in world units. */
   readonly x: number;
   readonly z: number;
   readonly radius: number;
   /** Units it stands for: 1 for a piece that stands alone. */
   readonly count: number;
+  /** The rectangle around the whole piece on screen, in CSS pixels; `null` for a piece well out of view. */
+  readonly screen: BoardRect | null;
+}
+
+/** A rectangle on screen, in CSS pixels of the canvas. */
+export interface BoardRect {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+/** A polity's name as it is written on the political map. */
+export interface BoardName {
+  /** Index into `MapData.polities`. */
+  readonly polity: number;
+  /** The four corners of the name on screen, in CSS pixels, in order around it: it lies on the ground, so it can be tilted. */
+  readonly corners: readonly { readonly x: number; readonly y: number }[];
+  /** On the best strip of its territory (`home`), on another strip of it (`inside`), or beside a territory too small for it. */
+  readonly where: 'home' | 'inside' | 'beside';
+}
+
+/** The characters of the pieces on the GPU, compared with the canvas they were drawn on. */
+export interface GlyphAtlasCheck {
+  /** Characters and counts the atlas holds. */
+  readonly glyphs: number;
+  /** Pixels compared. */
+  readonly pixels: number;
+  /** Pixels that differ by more than a few steps of 255. */
+  readonly mismatched: number;
 }
 
 /** How the board is laid out for the view of the last frame. */
@@ -366,6 +398,18 @@ export interface BoardLayout {
   readonly markers: readonly BoardMarker[];
   /** The city labels shown, by the city's hex, and the side of the city each sits on. */
   readonly cityLabels: readonly { readonly hex: number; readonly side: 'below' | 'right' | 'left' | 'above' }[];
+  /**
+   * Pieces that are on the board but not drawn at this zoom: at the far
+   * zooms a marker for which no room is left beside the markers of other
+   * owners gives way to the stronger one.
+   */
+  readonly hiddenMarkers: number;
+  /** Every city in view as drawn, its marker or its houses, by its hex. */
+  readonly cities: readonly { readonly hex: number; readonly screen: BoardRect }[];
+  /** The names of the polities that are written on the political map; empty while it is not shown. */
+  readonly names: readonly BoardName[];
+  /** Polities whose territory is in view and whose name found no place free of pieces and cities. */
+  readonly hiddenNames: readonly number[];
 }
 
 export interface RendererOptions {
@@ -495,6 +539,13 @@ export interface Renderer {
   getStats(): FrameStats;
   /** What is drawn for the pieces and where the city labels sit, as of the last frame. */
   getBoardLayout(): BoardLayout;
+  /**
+   * Reads the characters of the pieces back from the GPU and compares them
+   * with the canvas they were drawn on, for automated checks: after a frame
+   * that drew pieces, the two are the same, also for characters first used
+   * long after the first frame.
+   */
+  checkGlyphAtlas(): Promise<GlyphAtlasCheck>;
   /** Calls `listener` after every frame. Returns a function that removes it. */
   onFrame(listener: (stats: FrameStats) => void): () => void;
   /**

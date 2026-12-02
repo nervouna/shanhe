@@ -124,3 +124,57 @@ describe('placePoliticalNames', () => {
     expect(placement.height).toBeGreaterThan(0);
   });
 });
+
+describe('the other strips of a territory', () => {
+  it('lie inside the territory, apart from each other, the roomier first', () => {
+    const owner = owners((col, row) => (col >= 3 && col < 27 && row >= 4 && row < 20 ? 2 : -1));
+    const [placement] = placePoliticalNames(WIDTH, HEIGHT, owner, layout);
+    expect(placement).toBeDefined();
+    if (placement === undefined) return;
+    const strips = placement.alternates();
+    expect(strips.length).toBeGreaterThan(4);
+    // worked out once
+    expect(placement.alternates()).toBe(strips);
+    for (const strip of strips) {
+      expect(ownerAt(owner, strip.x, strip.z)).toBe(2);
+      for (const along of [-0.4, 0.4]) {
+        expect(ownerAt(owner, strip.x + Math.cos(strip.angle) * along * strip.length, strip.z + Math.sin(strip.angle) * along * strip.length)).toBe(2);
+      }
+    }
+    const room = (strip: { height: number; length: number }): number => Math.min(strip.height, strip.length / 3);
+    for (let i = 1; i < strips.length; i++) expect(room(strips[i]!)).toBeLessThanOrEqual(room(strips[i - 1]!) + 1e-9);
+    // spread over the territory, not all around the best one
+    const far = strips.filter((strip) => Math.hypot(strip.x - placement.x, strip.z - placement.z) > 6);
+    expect(far.length).toBeGreaterThan(2);
+  });
+
+  it('are every hex of a small territory, and a level strip beside every tilted one', () => {
+    // a diagonal band, three hexes wide
+    const owner = owners((col, row) => (Math.abs(col - row) <= 1 && row >= 3 && row < 12 ? 0 : -1));
+    const [placement] = placePoliticalNames(WIDTH, HEIGHT, owner, layout);
+    expect(placement).toBeDefined();
+    if (placement === undefined) return;
+    expect(Math.abs(placement.angle)).toBeGreaterThan(0.3);
+    const strips = placement.alternates();
+    expect(strips.some((strip) => strip.angle === 0)).toBe(true);
+    expect(strips.some((strip) => strip.angle === placement.angle)).toBe(true);
+    for (const strip of strips) expect(ownerAt(owner, strip.x, strip.z)).toBe(0);
+  });
+
+  it('knows its bounds, and the ground of other polities', () => {
+    const owner = owners((col, row) => (col >= 4 && col < 10 && row >= 4 && row < 9 ? 0 : col >= 10 && col < 14 ? 3 : -1));
+    const [placement] = placePoliticalNames(WIDTH, HEIGHT, owner, layout);
+    expect(placement?.polity).toBe(0);
+    if (placement === undefined) return;
+    const { bounds } = placement;
+    expect(bounds.minX).toBeCloseTo(4 * Math.sqrt(3), 6);
+    expect(bounds.maxX).toBeCloseTo(9.5 * Math.sqrt(3), 6);
+    expect(bounds.minZ).toBeCloseTo(4 * 1.5, 6);
+    expect(bounds.maxZ).toBeCloseTo(8 * 1.5, 6);
+    expect(placement.foreign(placement.x, placement.z)).toBe(false);
+    // east of it lies polity 3, west of it nobody, and beyond the map nothing
+    expect(placement.foreign(11.5 * Math.sqrt(3), 6 * 1.5)).toBe(true);
+    expect(placement.foreign(1 * Math.sqrt(3), 6 * 1.5)).toBe(false);
+    expect(placement.foreign(-50, -50)).toBe(false);
+  });
+});

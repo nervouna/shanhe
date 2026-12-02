@@ -140,14 +140,21 @@ export function createTerrainMaterial(u: MapUniforms): MeshStandardNodeMaterial 
   const terrace = sin(metres.mul(0.11)).mul(0.5).add(0.5);
   const sloped = smoothstep(0.012, 0.05, slope);
   const rows = mix(float(0.5), mix(furrow, terrace, sloped), nearby);
-  const crop = mix(mix(color(0x86a03c), color(0xc2ab52), smoothstep(0.35, 0.65, fieldSeed.g)), color(0x5f8a36), smoothstep(0.6, 0.8, fieldSeed.b));
+  const crop = mix(mix(color(0x86a03c), color(0xb3a455), smoothstep(0.35, 0.65, fieldSeed.g)), color(0x5f8a36), smoothstep(0.6, 0.8, fieldSeed.b));
   const fieldEdge = min(min(fieldIn.x, fieldIn.y), min(float(1).sub(fieldIn.x), float(1).sub(fieldIn.y)));
   const balk = float(1).sub(smoothstep(0.03, 0.07, fieldEdge));
   let farmland = crop.mul(mix(float(0.78), float(1.08), rows));
-  farmland = mix(farmland, color(0x6e6442), balk.mul(0.7));
-  const inside = float(1).sub(smoothstep(0.86, 1, edge.add(fine.sub(0.5).mul(0.12))));
-  const farmed = improved.r.mul(inside);
-  ground = mix(ground, farmland, farmed.mul(0.92));
+  farmland = mix(farmland, color(0x6e6442), balk.mul(0.7).mul(nearby.mul(0.6).add(0.4)));
+  // which fields are tilled is decided field by field, not hex by hex: a field belongs to the farmland
+  // if a point near its middle (off it by the field's own throw, and by the broad warp of the land
+  // cover) lies on a farmed hex. So farmland ends at the edges of fields, in steps that keep to no
+  // hexagon, runs on unbroken from one farmed hex into the next, and a field here and there lies fallow.
+  const fieldMiddle = fieldCell.add(0.5).div(2.3).add(vec2(fieldSeed.r, fieldSeed.a).sub(0.5).mul(0.8)).add(warp.mul(0.4));
+  const tilled = texture(u.textures.improvement, mapUv(u, vec2(fieldMiddle.mul(u.hexSize)))).level(float(0)).r;
+  const fallow = smoothstep(0.1, 0.14, fract(fieldSeed.g.mul(7.3).add(fieldSeed.b.mul(3.1))));
+  const farmed = smoothstep(0.34, 0.46, tilled).mul(fallow).mul(smoothstep(0, 0.05, fieldEdge));
+  // close by the crops carry the picture; from the middle distances they are a quieter patchwork
+  ground = mix(ground, farmland, farmed.mul(mix(float(0.74), float(0.92), nearby)));
 
   // pasture: cropped grass inside fences, with a herd as pale dots
   const paddock = fract(p.mul(1.15).add(vec2(mid.b, mid.g).sub(0.5).mul(0.2)));
@@ -157,7 +164,9 @@ export function createTerrainMaterial(u: MapUniforms): MeshStandardNodeMaterial 
   let pastureGround = mix(color(0x7fa24c), color(0xa3b866), fine);
   pastureGround = mix(pastureGround, color(0x5a4630), fence.mul(0.8));
   pastureGround = mix(pastureGround, color(0xe9e4d6), herd.mul(0.85));
-  const grazed = improved.g.mul(inside);
+  // a pasture is a ragged patch that keeps to no hexagon either: its hex, read off-position and broken up by noise
+  const grazing = texture(u.textures.improvement, mapUv(u, vec2(xz.add(warp.mul(0.42).mul(u.hexSize))))).g;
+  const grazed = smoothstep(0.4, 0.6, grazing.add(fine.sub(0.5).mul(0.34)).add(grain.sub(0.5).mul(0.1)));
   ground = mix(ground, pastureGround, grazed.mul(0.9));
 
   // a city: trodden, built-up ground under the houses, cut by lanes, and a
