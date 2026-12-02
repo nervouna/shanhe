@@ -15,7 +15,7 @@ import { settledWorld } from '../src/core/kitCheck.ts';
 import { KITS, KIT_NATIONS } from '../src/core/kits.ts';
 import { dealOptions, routeOptions } from '../src/core/query.ts';
 import { edit } from '../src/core/testUtil.ts';
-import { checkRoute, findRoutePath, landRange, portLandRange, routeIncome } from '../src/core/trade.ts';
+import { checkRoute, findRoutePath, landRange, portDistance, portLandRange, routeIncome } from '../src/core/trade.ts';
 import type { RouteTarget, TradeRoute } from '../src/core/types.ts';
 import { Terrain } from '../src/shared/mapData.ts';
 import { loadMap } from './pipeline/loadMap.ts';
@@ -203,6 +203,19 @@ describe('off-map ports on the real map', () => {
         reaching.add(map.polities[city.owner]!.id);
       });
       expect(reaching.size, port.nameEn).toBeGreaterThan(port.kind === 'land' ? 0 : 10);
+    });
+    // The way the map allows is the route's path when no war closes the land: the AI rates a port by it.
+    full.state.cities.forEach((city, zone) => {
+      if (city === null) return;
+      map.offMapPorts.forEach((port, index) => {
+        const least = portDistance(full, zone, index);
+        const route = routeTo(city.owner, zone, { kind: 'port', port: index });
+        if (route === null) {
+          expect(least < 0 || (port.kind === 'land' && least > portLandRange(full, city.owner)), `${map.zones[zone]!.id} ${port.nameEn}`).toBe(true);
+        } else {
+          expect(route.path.length - 1, `${map.zones[zone]!.id} ${port.nameEn}`).toBe(least);
+        }
+      });
     });
     // The range to a land port is its own number, larger than the range between cities.
     expect(portLandRange(full, polityOf('yan'))).toBe(TRADE.portLandRange);

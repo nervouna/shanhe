@@ -82,7 +82,7 @@ import { nationOf } from './modifiers.ts';
 import { openPolicies } from './policies.ts';
 import { alliesOf, enemiesOf, favourOf, isNation, overlordOf, partnersIn, vassalsOf } from './relations.ts';
 import { bestUnit, knows, ownsResource, pursuesScience, researches, suggestResearch, upgradeTargetFor } from './tech.ts';
-import { checkPillage, checkRouteTarget, findRoutePath, routeIncome, routeSlots, routesOf } from './trade.ts';
+import { checkPillage, checkRouteTarget, portDistance, portLandRange, routeIncome, routeSlots, routesOf } from './trade.ts';
 import { capitalsHeld } from './turn.ts';
 import { NO_POLITY } from './types.ts';
 import type { Action, BuildItem, City, RejectReason, RouteTarget, Unit } from './types.ts';
@@ -713,6 +713,18 @@ function spendSurplus(ctx: Ctx, polity: number, neighbours: readonly number[], a
   }
 }
 
+const blankPaths: number[][] = [];
+
+/** A path of `length` hexes that stands for one not yet found: only its length is meant. Shared, never changed. */
+function blankPath(length: number): number[] {
+  let path = blankPaths[length];
+  if (path === undefined) {
+    path = Array.from({ length }, () => 0);
+    blankPaths[length] = path;
+  }
+  return path;
+}
+
 /**
  * Fills one free route slot per turn with the destination that promises the
  * most: every city and open port in reach is rated by what a route of that
@@ -742,7 +754,7 @@ function openRoutes(ctx: Ctx, polity: number, cities: City[], act: Act): void {
       toCity: to.kind === 'city' ? to.zone : -1,
       toPort: to.kind === 'port' ? to.port : -1,
       sea: false,
-      path: Array.from({ length: apart + 1 }, () => 0),
+      path: blankPath(apart + 1),
       income: 0,
       pillagedUntil: 0,
     });
@@ -757,12 +769,10 @@ function openRoutes(ctx: Ctx, polity: number, cities: City[], act: Act): void {
     }
     map.offMapPorts.forEach((port, index) => {
       // A sea exit is in reach of every port, however far; a land port within the longer range of the caravans.
-      // The straight distance says little about either, so an off-map port is rated by the path there is.
-      const to: RouteTarget = { kind: 'port', port: index };
-      if (port.kind === 'sea' && ctx.topo.port[city.zone] !== true) return;
-      if (checkRouteTarget(ctx, polity, city.zone, to) !== null || own.some((route) => route.toPort === index)) return;
-      const found = findRoutePath(ctx, polity, city.zone, to);
-      if (found !== null) rate(city, to, found.path.length - 1);
+      // The straight distance says little about either, so an off-map port is rated by the way the map allows.
+      const length = portDistance(ctx, city.zone, index);
+      if (length < 0 || (port.kind === 'land' && length > portLandRange(ctx, polity))) return;
+      rate(city, { kind: 'port', port: index }, length);
     });
   }
   options.sort(
