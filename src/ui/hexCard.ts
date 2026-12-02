@@ -269,10 +269,8 @@ export function cardLines(card: HexCard, map: MapData, travelling?: { has(unit: 
     ...card.routes.map((owner) => t('card.route', { name: polityName(map, owner) })),
   ];
   if (works.length > 0) lines.push({ kind: 'works', parts: works });
-  // a city's line already names who holds the hex
-  if (card.owner !== NO_POLITY && city?.owner !== card.owner) {
-    lines.push({ kind: 'owner', parts: [polityName(map, card.owner)], polity: card.owner });
-  }
+  // whose land it is, on a city's hex as well: the city's line names who holds the city
+  if (card.owner !== NO_POLITY) lines.push({ kind: 'owner', parts: [polityName(map, card.owner)], polity: card.owner });
   if (card.knowledge === 'remembered' && city?.remembered !== true) lines.push({ kind: 'fog', parts: [t('card.remembered')] });
   else if (card.knowledge === 'unseen' && city === null) lines.push({ kind: 'fog', parts: [t('card.unseen')] });
   return lines;
