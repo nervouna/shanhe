@@ -10,7 +10,7 @@ Rules:
 - Every tech after the Ancient era has 1–2 prerequisites, all from earlier eras (see [Prerequisites](#prerequisites)). Ancient techs have none. Within an era the order is free.
 - A tech can be researched once its era has been entered. Entering the next era requires at least 4 techs of the current era; a nation's era is the highest it has entered, and each nation has its own.
 - **Catch-up**: a tech already known by any other living nation or city-state costs 20% less. If one of those who know it is a nation the researcher fears (the balance of power in [03-gameplay.md](03-gameplay.md)), it costs 1% less again for each point of that fear, up to 50%: what a leader knows does not stay its own.
-- Cost per tech by era: 18, 46, 132, 280, 600, 1400 science, before the percentages below, which add up. Above the middle difficulty level an AI major pays 25% (Hard) or 60% (Severe) more ("Difficulty" in [03-gameplay.md](03-gameplay.md)).
+- Cost per tech by era: 18, 46, 132, 280, 600, 1400 science, before the percentages below, which add up. All the percentages on a tech's cost, the discounts above and those of traits included, are added together and applied once, rounded up, and a tech never costs less than 1 science. Above the middle difficulty level an AI major pays 25% (Hard) or 60% (Severe) more ("Difficulty" in [03-gameplay.md](03-gameplay.md)).
 - **The calendar.** The game's calendar gives every era 25 turns (Ancient on turns 1–25, Modern from turn 126). A tech of an era the calendar has not reached yet is ahead of its time and costs 100% more for each era it is ahead. A tech of an era the calendar has left behind is common knowledge and costs 30% less for each era, up to two eras. This is what keeps the leader near the pace of 25 turns an era and lets the others catch up.
 - **The size of the realm.** Every city beyond a nation's first adds 15% to the cost of its techs, up to ten cities beyond the first. A large realm learns slowly; a nation of one city pays the plain cost.
 - With these the first major nation leaves the Ancient era on turn 20 or 21 and enters the Modern era on turns 110–128, and no nation knows all 40 techs when the game ends. The pace hangs on these costs more than on anything else: with every city beyond the first adding 20% instead of 15% and nothing else changed, no game in 30 ended by science where 13 had.
@@ -190,7 +190,7 @@ Three items are listed with the buildings but are none: a city never has them, a
 | 铸钱 Minting | Currency | — | 0 | The city's production becomes gold, 1 for every 2 |
 | 修书 Compilation | Writing | — | 0 | The city's production becomes science, 1 for every 4 |
 
-**Air strike.** Once per turn a city with an airfield strikes an enemy unit or city within 6 hexes, with the strength of a modern ranged unit (76). Nothing strikes back. A city is worn down to 0 HP but still has to be entered by a melee unit.
+**Air strike.** Once per turn a city with an airfield strikes an enemy unit or city within 6 hexes, with the strength of a modern ranged unit (76). Nothing strikes back. A city is worn down to 0 HP but still has to be entered by a melee land unit.
 
 ## Policies
 

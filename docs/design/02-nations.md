@@ -252,8 +252,8 @@ Rules:
 
 | Style | What it changes in the AI |
 |---|---|
-| 好战 Warlike | Declares war at 80% of the usual strength ratio; keeps a 25% larger army; military techs and cards first; slower to sign agreements |
-| 重商 Mercantile | Builds the market first; economy techs and cards first; prefers trade routes to foreign cities; quicker to sign agreements; declares war only at 130% of the usual ratio |
+| 好战 Warlike | Declares war at 80% of the usual strength ratio; keeps a 25% larger army; military techs and cards first; proposes and accepts agreements only at 10 favour more |
+| 重商 Mercantile | Builds the market first; economy techs and cards first; prefers trade routes to foreign cities; proposes and accepts agreements at 5 favour less; declares war only at 130% of the usual ratio |
 | 守成 Defensive | Builds walls first; declares war only at 160% of the usual ratio; favours military cards |
 | 崇文 Scholarly | Builds the academy first; science techs and civil cards first; declares war only at 130% of the usual ratio |
 | 开拓 Expansionist | Builds the granary first; sends settlers before it finishes its buildings and 6 hexes farther; declares war at 90% of the usual ratio |

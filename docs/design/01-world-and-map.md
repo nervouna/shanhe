@@ -21,7 +21,7 @@ Projection is an equal-area conic centred near 105°E, 35°N, so that high-latit
 
 - **Fixed borders at the start.** Every nation owns all hexes inside its province border from turn 1. There is no land grab between nations.
 - **City zones.** Each province is pre-divided into 1–4 city zones, each with one preset city site. Only the capital exists at the start; the nation builds the other cities itself on their sites. Cities cannot be founded anywhere else inside owned provinces.
-- **Conquest is per zone.** Capturing a city transfers only that city's zone. Capturing every city annexes the nation. Capturing the capital lets the attacker force vassalage.
+- **Conquest is per zone.** Capturing a city transfers only that city's zone. Capturing every city annexes the nation. A capital beaten down to 0 HP can be spared: the attacker may demand vassalage at its gates instead of taking it ("Vassals" in [03-gameplay.md](03-gameplay.md)).
 - **Free development inside the province.** Improvements can be placed on any owned hex in the building city's zone.
 
 ## Splitting rules
