@@ -96,6 +96,9 @@ describe('ports on the real map', () => {
     // 潇湘 on Lake Dongting, 真腊's second city on the Tonle Sap: a harbour, no ships.
     expect(by('Changsha')).toBe('lake');
     expect(by('Siem Reap')).toBe('lake');
+    // The reach of a river ends: 襄阳 is 15 hexes up the Han and the Yangtze, 重庆 21 up the Yangtze.
+    expect(by('Xiangyang')).toBeNull();
+    expect(by('Chongqing')).toBeNull();
     // Each of the nine has a city that may build the harbour.
     for (const nation of ['chu', 'yuzhang', 'wu', 'yue', 'luoyue', 'huainan', 'xiaoxiang', 'fuyu', 'chenla']) {
       expect(zonesOf(nation).some((zone) => topo.harbour[zone] === true), nation).toBe(true);

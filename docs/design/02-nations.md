@@ -103,7 +103,7 @@ In the tables below, "farms" means farms and irrigation canals unless it says ot
 - **Karst**: hills.
 - **Rice paddies**: farms and irrigation canals.
 - **Island**: any landmass other than the largest one.
-- **Coastal city**: a port, as [03-gameplay.md](03-gameplay.md) defines it: a city with the sea within 2 hexes of its site, or on a river or lake that leads to the sea within 12 hexes. Where a unit's ability speaks of attacking a coastal city, it means a city a ship can lie next to.
+- **Coastal city**: where a city gains something for being coastal (越's and 满剌加's leaders), a port, as [03-gameplay.md](03-gameplay.md) defines it: a city with the sea within 2 hexes of its site, or on a river or lake that leads to the sea within 12 hexes. Where a ship gains something for attacking a coastal city (占城's warship and its leader), a city whose site is next to the sea: one a ship can lie next to.
 - **Friendly nation**: a nation at favour 15 or more.
 - **Passing through** (琉球, 满剌加): a trade route whose path comes within the stated distance of one of the nation's cities. The share is taken from the route's income before its owner is paid; nothing is taken from a polity it is at war with.
 - A trait that names an improvement counts a pillaged one as absent.

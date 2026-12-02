@@ -30,7 +30,7 @@ War weariness rises by 1 for every turn a polity is at war, however many enemies
 
 ### Ports
 
-A port is a city that may build the harbour and ships. Wherever a rule speaks of a coastal city (a trait, a leader's buff, the AI's navy), it means a port. There are two kinds:
+A port is a city that may build the harbour and ships. Where a trait or a leader's buff gives something to a coastal city (越's and 满剌加's leaders), it means a port. Where a rule is about a ship lying off a city (a ship's bonus for attacking a coastal city, the AI's count of the cities it guards with a navy and of the neighbours it can reach by sea), it means a city whose site is next to the sea. There are two kinds of port:
 
 - **Sea port.** The sea (a coast hex) lies within 2 hexes of the city's site: the distance at which a city works water.
 - **River port.** The site has a river on one of its edges, or a lake within 2 hexes, and that waterway leads to the sea within 12 hexes. The way is counted along hexes that have a river on an edge and along lake hexes, down to the first of them that has the sea within 2 hexes, and those last hexes are counted in: the map does not draw the last stretch of a river. At a scale of 70 km to the hex every river on the map is a great one.
