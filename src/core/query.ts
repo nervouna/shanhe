@@ -331,7 +331,8 @@ export function routeOptions(state: GameState, from: number): RouteOption[] {
   const options: RouteOption[] = [];
 
   const consider = (to: RouteTarget, hex: number): void => {
-    if (hexesApart(ctx, start, hex) > reach) return;
+    // A city out of every range is not asked about; a port has ranges of its own, which the path search knows.
+    if (to.kind === 'city' && hexesApart(ctx, start, hex) > reach) return;
     const closed = checkRouteTarget(ctx, polity, from, to);
     if (closed === 'portClosed') {
       options.push({ to, reason: closed, path: [], sea: false, income: 0 });
@@ -672,4 +673,48 @@ export function slotOpensOn(state: GameState, polity: number, slot: number): num
   if (self.freeSwaps > 0 || !isSwap(ctx, polity, slot) || turn >= self.swapReadyOn) return turn;
   if (self.slots[slot] !== null) return self.swapReadyOn;
   return Math.min(self.swapReadyOn, (self.slotFreedOn[slot] ?? 0) + swapCooldown(ctx, polity));
+}
+
+// -------------------------------------------------------------------- ports
+
+export interface PortInfo {
+  /**
+   * What makes the city in the zone a port, or null: `coast` (its site is
+   * next to the sea), `sea` (the sea lies within two hexes), `river` (its
+   * river or lake leads to the sea), `lake` (a lake with no way to the sea:
+   * a harbour, but no ships).
+   */
+  readonly by: 'coast' | 'sea' | 'river' | 'lake' | null;
+  /** True if the city may build the harbour. */
+  readonly harbour: boolean;
+  /** True if the city may build ships. */
+  readonly ships: boolean;
+  /**
+   * The hex its ships muster round and its sea trade leaves from, or -1: the
+   * site itself for a city next to the sea, else a coast hex away from the
+   * city (the nearest sea, or the mouth of its river).
+   */
+  readonly roadstead: number;
+}
+
+/** What kind of port the city site of `zone` is. It depends on the map alone, so it holds before the city is founded. */
+export function portOf(state: GameState, zone: number): PortInfo {
+  const { topo } = ctxOf(state);
+  const by = topo.portBy[zone] ?? null;
+  return {
+    by,
+    harbour: topo.harbour[zone] === true,
+    ships: topo.port[zone] === true,
+    roadstead: by === null ? -1 : (topo.roadstead[zone] ?? -1),
+  };
+}
+
+/**
+ * True if a ship can ever stand on the hex: water inside the play area.
+ * Rivers carry no ships on the board: a port up a river launches its ships
+ * on its roadstead ({@link portOf}), so a ship is never on a land hex.
+ */
+export function navigable(state: GameState, hex: number): boolean {
+  const { topo } = ctxOf(state);
+  return topo.water[hex] === 1 && topo.enterable[hex] === 1;
 }

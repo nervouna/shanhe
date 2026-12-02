@@ -13,6 +13,7 @@ import {
   FEATURE_YIELDS,
   HILLS_YIELD,
   MOVE_COST,
+  PORT,
   RESOURCE_YIELD,
   RIVER_YIELD,
   ROUGH_FEATURES,
@@ -49,6 +50,27 @@ export interface Topology {
   readonly zoneNeighbors: readonly (readonly number[])[];
   /** Per zone: true if the site is next to coast or ocean. */
   readonly coastal: readonly boolean[];
+  /**
+   * Per zone: what makes its city a port, or null. `coast`: the site is next
+   * to the sea. `sea`: the sea lies within `PORT.seaReach` hexes. `river`:
+   * the site stands on a river, or has a lake within `PORT.seaReach` hexes,
+   * and that waterway leads to the sea within `PORT.riverReach` hexes.
+   * `lake`: a lake lies that close and has no such way to the sea; the city
+   * may build the harbour, but it is no port.
+   */
+  readonly portBy: readonly PortKind[];
+  /** Per zone: true if its city is a port: it may build ships, and it is a coastal city wherever a rule asks for one. */
+  readonly port: readonly boolean[];
+  /** Per zone: true if its city may build the harbour: a port, or a city beside a lake. */
+  readonly harbour: readonly boolean[];
+  /**
+   * Per zone: the roadstead of its port, or -1. Its ships take the water on
+   * the free hex nearest to it, and its sea trade routes start and end
+   * there. For a city next to the sea it is the site itself (the ships
+   * muster round the city); for any other port it is a coast hex: the sea
+   * nearest to the site, or the mouth of its river.
+   */
+  readonly roadstead: Int32Array;
   /** Per resource (index into `map.resources`): the hexes that carry it, ascending. */
   readonly resourceHexes: readonly (readonly number[])[];
   /** Per zone: the resources (indices into `map.resources`) on its land and on the water its city works, ascending. */
@@ -64,6 +86,8 @@ export interface Topology {
   /** Per zone: neighbours of the site that are hills or mountains. */
   readonly siteRough: readonly number[];
 }
+
+export type PortKind = 'coast' | 'sea' | 'river' | 'lake' | null;
 
 const cache = new WeakMap<MapData, Topology>();
 
@@ -264,6 +288,98 @@ function buildTopology(map: MapData): Topology {
     siteRough.push(rough);
   }
 
+  // ---- Ports. The sea near every hex: the nearest coast hex of the play area within `PORT.seaReach`.
+  const seaDistance = new Uint8Array(count).fill(255);
+  const nearestSea = new Int32Array(count).fill(-1);
+  let shore: number[] = [];
+  for (let h = 0; h < count; h++) {
+    if (map.terrain[h] !== Terrain.Coast || map.owner[h] === OWNER_OFF_MAP) continue;
+    seaDistance[h] = 0;
+    nearestSea[h] = h;
+    shore.push(h);
+  }
+  for (let depth = 1; depth <= PORT.seaReach && shore.length > 0; depth++) {
+    const next: number[] = [];
+    for (const hex of shore) {
+      for (let d = 0; d < 6; d++) {
+        const n = neighbors[hex * 6 + d] as number;
+        if (n < 0 || seaDistance[n] !== 255) continue;
+        seaDistance[n] = depth;
+        nearestSea[n] = nearestSea[hex] as number;
+        next.push(n);
+      }
+    }
+    shore = next;
+  }
+  // Waterways: land hexes with a river on an edge, and lakes. Each knows how far down it the sea is, and where.
+  const isWaterway = (h: number): boolean =>
+    map.owner[h] !== OWNER_OFF_MAP && (map.terrain[h] === Terrain.Lake || (water[h] === 0 && map.riverEdges[h] !== 0));
+  const downstream = new Int16Array(count).fill(-1);
+  const mouth = new Int32Array(count).fill(-1);
+  const reaches: number[][] = [];
+  for (let h = 0; h < count; h++) {
+    const near = seaDistance[h] as number;
+    if (!isWaterway(h) || near > PORT.seaReach) continue;
+    downstream[h] = near;
+    mouth[h] = nearestSea[h] as number;
+    (reaches[near] ??= []).push(h);
+  }
+  for (let depth = 0; depth < PORT.riverReach; depth++) {
+    for (const hex of reaches[depth] ?? []) {
+      if (downstream[hex] !== depth) continue;
+      for (let d = 0; d < 6; d++) {
+        const n = neighbors[hex * 6 + d] as number;
+        if (n < 0 || !isWaterway(n)) continue;
+        const known = downstream[n] as number;
+        if (known >= 0 && known <= depth + 1) continue;
+        downstream[n] = depth + 1;
+        mouth[n] = mouth[hex] as number;
+        (reaches[depth + 1] ??= []).push(n);
+      }
+    }
+  }
+  const portBy: PortKind[] = [];
+  const roadstead = new Int32Array(zoneCount).fill(-1);
+  for (let z = 0; z < zoneCount; z++) {
+    const site = (map.zones[z] as { siteHex: number }).siteHex;
+    if (coastal[z] === true) {
+      portBy.push('coast');
+      roadstead[z] = site;
+      continue;
+    }
+    if ((seaDistance[site] as number) <= PORT.seaReach) {
+      portBy.push('sea');
+      roadstead[z] = nearestSea[site] as number;
+      continue;
+    }
+    // The way down the river from the site, or over a lake its citizens work.
+    let way = map.riverEdges[site] !== 0 ? (downstream[site] as number) : -1;
+    let end = way >= 0 ? (mouth[site] as number) : -1;
+    let lakeside = false;
+    const centre = sites[z] as Offset;
+    for (const n of hexRange(centre, PORT.seaReach)) {
+      if (!inGrid(n)) continue;
+      const lake = n.row * width + n.col;
+      if (map.terrain[lake] !== Terrain.Lake || map.owner[lake] === OWNER_OFF_MAP) continue;
+      lakeside = true;
+      const over = downstream[lake] as number;
+      if (over < 0) continue;
+      const total = over + hexDistance(n, centre);
+      if (way < 0 || total < way) {
+        way = total;
+        end = mouth[lake] as number;
+      }
+    }
+    if (way >= 0 && way <= PORT.riverReach) {
+      portBy.push('river');
+      roadstead[z] = end;
+    } else {
+      portBy.push(lakeside ? 'lake' : null);
+    }
+  }
+  const port = portBy.map((by) => by !== null && by !== 'lake');
+  const harbour = portBy.map((by) => by !== null);
+
   return {
     count,
     neighbors,
@@ -279,6 +395,10 @@ function buildTopology(map: MapData): Topology {
     workHexes,
     zoneNeighbors,
     coastal,
+    portBy,
+    port,
+    harbour,
+    roadstead,
     resourceHexes,
     zoneResources,
     landmass,

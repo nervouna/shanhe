@@ -26,7 +26,20 @@ War weariness rises by 1 for every turn a polity is at war, however many enemies
 - **City projects.** A city with nothing else to do can turn its production into something else. There are three: 庆典 Festival (Ritual) gives 1 culture for every 4 production, 铸钱 Minting (Currency) 1 gold for every 2, and 修书 Compilation (Writing) 1 science for every 4. A city project is queued like a building, costs nothing and is never finished: every turn in which it is the city's current item the turn's production is converted, in whole points (what is left over stays stored), until something else is queued behind it. Minted gold is income and counts for the Economic victory; the science goes to the research at hand, the culture towards the next policy card. A city project cannot be bought, and nothing that speeds up buildings speeds it up.
 - A captured city goes through a period of unrest.
 - **City defence.** A city has 130 HP, and 50 more with walls. Once it has walls it makes one ranged counter-strike per turn. When its HP reaches zero, a melee unit entering the hex captures it. A city regains 10 HP in a turn in which nobody attacks it.
-- **Mustering.** A new unit appears on its city's hex or, when that is taken, on the nearest free hex it may stand on within 3 hexes of the city. With no such hex the unit waits.
+- **Mustering.** A new unit appears on its city's hex or, when that is taken, on the nearest free hex it may stand on within 3 hexes of the city. With no such hex the unit waits. A ship musters the same way round the roadstead of its port (below).
+
+### Ports
+
+A port is a city that may build the harbour and ships. Wherever a rule speaks of a coastal city (a trait, a leader's buff, the AI's navy), it means a port. There are two kinds:
+
+- **Sea port.** The sea (a coast hex) lies within 2 hexes of the city's site: the distance at which a city works water.
+- **River port.** The site has a river on one of its edges, or a lake within 2 hexes, and that waterway leads to the sea within 12 hexes. The way is counted along hexes that have a river on an edge and along lake hexes, down to the first of them that has the sea within 2 hexes, and those last hexes are counted in: the map does not draw the last stretch of a river. At a scale of 70 km to the hex every river on the map is a great one.
+
+Every port has a **roadstead**, the hex where its ships take the water and where its sea trade is loaded: the city itself where the site is next to the sea, otherwise a coast hex, namely the sea nearest to the site (sea port) or the mouth of its river (river port). A new ship appears on the roadstead or, when that is taken, on the nearest free water hex within 3 hexes of it. Ships never sail a river hex and never stand on land: a fleet built up the river joins the game at the river's mouth, and from there it moves like any other ship. A port's sea trade routes start on its roadstead, and routes to it end there.
+
+A city with a lake within 2 hexes and no such way to the sea may still build the harbour (it works the lake, and the harbour adds its trade route), but no ships: they would have nowhere to go.
+
+On the shipped map 56 of the 149 city sites are next to the sea, 9 more are sea ports and 14 are river ports, among them 楚's and 豫章's capitals on the Yangtze and the Gan, whose fleets take the water at the mouth of the Yangtze; 9 sites are lake harbours.
 
 ## Roads
 
@@ -71,8 +84,9 @@ The rules of a route:
 
 - **Slots.** Every nation and city-state has one slot from the start. Currency, Guilds and Banking add one each, the nation's first harbour adds one, and so does each Commerce city-state it is suzerain of. A route that loses its slot ends.
 - **Destinations.** A route runs from one of the owner's cities to another city (its own, a city-state's, or a foreign one whose owner it is not at war with) or to an off-map port it has unlocked. One route per destination.
-- **Path.** Between two cities the route takes a land path of at most 24 hexes if there is one, and otherwise a sea path of at most 40 hexes. A land path avoids the land of the owner's enemies and prefers roads (a hex without a road counts double). A sea path needs Boats and keeps to coast and lake until the owner knows Compass. A land port is reached by land, a sea exit by sea.
-- **Income**, in gold per turn for the owner: 3, plus 1 for every 5 hexes of the path, plus 1 for every 5 citizens of the two cities together, plus 2 for every specialty that only one of the two cities' zones has. A port stands in for the second city with a flat 6. A route between two cities of the same nation earns half. A trade pact with the destination's owner adds 50%.
+- **Path.** Between two cities the route takes a land path of at most 24 hexes if there is one, and otherwise a sea path of at most 40 hexes. A land path avoids the land of the owner's enemies and prefers roads (a hex without a road counts double). A sea path needs Boats and keeps to coast and lake until the owner knows Compass; it runs from the water by the city, or from the roadstead of its port, to the water or the roadstead of the other (see [Ports](#ports)), so a city that is no port trades by land only.
+- **Off-map ports.** A land port is reached by land, a sea exit by sea. The caravans to a land port go farther than those between cities: up to 40 hexes (60 for 陇右), so that every land port is within reach of some nation's own city sites; the route ends on a land hex next to the port or, where mountains or off-map land leave none (大宛), on the nearest one within 2 hexes. A sea route to a sea exit has no range limit at all: with Ocean Navigation any port from which a sea path leads to the exit can open one, over the open sea.
+- **Income**, in gold per turn for the owner: 3, plus 1 for every 5 hexes of the path (at most 8, the worth of the longest path between two cities), plus 1 for every 5 citizens of the two cities together, plus 2 for every specialty that only one of the two cities' zones has. A port stands in for the second city with a flat 6. A route between two cities of the same nation earns half. A trade pact with the destination's owner adds 50%.
 - **A trade pact is not needed for a route.** Peace is enough; the pact makes the route worth half as much again.
 - **Ending.** A route ends when its owner goes to war with the destination's owner, when the owner loses the city it starts from, or when it is cancelled. A destination that changes hands keeps the route unless its new owner is at war with the route's owner.
 - **Pillage.** A military unit of a polity at war with the owner, standing on a hex of the path (a ship for a sea path), can pillage the route: the pillager takes three turns of its income, and the route earns nothing for 5 turns.

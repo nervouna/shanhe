@@ -475,7 +475,8 @@ export function checkItem(ctx: Ctx, city: City, item: BuildItem, queued = false)
       if (def.id === SETTLER && kind !== 'nation') return 'badItem';
       const reason = checkUnit(ctx, city.owner, def);
       if (reason !== null) return reason;
-      if (def.domain === 'sea' && topo.coastal[city.zone] !== true) return 'needsCoast';
+      // Ships are built in a port: by the sea, or on a waterway that leads to it.
+      if (def.domain === 'sea' && topo.port[city.zone] !== true) return 'needsCoast';
       return null;
     }
     case 'building': {
@@ -486,7 +487,7 @@ export function checkItem(ctx: Ctx, city: City, item: BuildItem, queued = false)
       if (buildingFor(nation, item.building) !== item.building) return 'badItem';
       if (!knows(ctx, city.owner, def.tech)) return 'needsTech';
       if (hasBuildingKind(city, baseBuilding(item.building))) return 'alreadyBuilt';
-      if (def.coastal && topo.coastal[city.zone] !== true) return 'needsCoast';
+      if (def.coastal && topo.harbour[city.zone] !== true) return 'needsCoast';
       if (def.capitalOnly && polityOf(ctx, city.owner).capital !== city.zone) return 'notCapital';
       break;
     }
@@ -575,7 +576,9 @@ export function foundCity(ctx: Ctx, zone: number, owner: number): City {
 /**
  * The hex a new unit of the city appears on, or -1 if there is no room: the
  * city's own hex for a land unit, else the nearest free hex the unit may
- * stand on within `CITY.musterRadius` of it.
+ * stand on within `CITY.musterRadius` of it. A ship musters round the
+ * roadstead of its port: the city itself where it lies by the sea, else the
+ * sea nearest to it or the mouth of its river.
  */
 export function spawnHex(ctx: Ctx, city: City, def: UnitDef): number {
   const { topo, map } = ctx;
@@ -586,9 +589,16 @@ export function spawnHex(ctx: Ctx, city: City, def: UnitDef): number {
     if ((topo.water[hex] === 1) !== (def.domain === 'sea')) return false;
     return bordersOpen(ctx, city.owner, hex) && cityAtHex(ctx, hex) === null;
   };
+  let origin = site;
+  if (def.domain === 'sea') {
+    const roadstead = topo.roadstead[city.zone] as number;
+    if (roadstead < 0) return -1;
+    if (roadstead !== site && fits(roadstead)) return roadstead;
+    origin = roadstead;
+  }
   // Ring by ring, in the order of the six directions.
-  const seen = new Set<number>([site]);
-  let ring = [site];
+  const seen = new Set<number>([origin]);
+  let ring = [origin];
   for (let radius = 1; radius <= CITY.musterRadius; radius++) {
     const next: number[] = [];
     for (const from of ring) {

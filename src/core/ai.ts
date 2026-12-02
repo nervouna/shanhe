@@ -82,7 +82,7 @@ import { nationOf } from './modifiers.ts';
 import { openPolicies } from './policies.ts';
 import { alliesOf, enemiesOf, favourOf, isNation, overlordOf, partnersIn, vassalsOf } from './relations.ts';
 import { bestUnit, knows, ownsResource, pursuesScience, researches, suggestResearch, upgradeTargetFor } from './tech.ts';
-import { checkPillage, checkRouteTarget, routeIncome, routeSlots, routesOf } from './trade.ts';
+import { checkPillage, checkRouteTarget, findRoutePath, routeIncome, routeSlots, routesOf } from './trade.ts';
 import { capitalsHeld } from './turn.ts';
 import { NO_POLITY } from './types.ts';
 import type { Action, BuildItem, City, RejectReason, RouteTarget, Unit } from './types.ts';
@@ -224,6 +224,15 @@ function watersBy(ctx: Ctx, hex: number): number[] {
     if (next >= 0 && ctx.topo.water[next] === 1 && ctx.topo.enterable[next] === 1) out.push(next);
   }
   return out;
+}
+
+/** The waters of the port in `zone`, where its ships lie: by the city or, for a port up a river, on and round its roadstead. Empty for a city that is no port. */
+function portWaters(ctx: Ctx, zone: number): number[] {
+  const roadstead = ctx.topo.roadstead[zone] as number;
+  if (roadstead < 0) return [];
+  const waters = watersBy(ctx, roadstead);
+  if (ctx.topo.water[roadstead] === 1) waters.push(roadstead);
+  return waters;
 }
 
 /** Runs one polity's whole turn. */
@@ -747,8 +756,13 @@ function openRoutes(ctx: Ctx, polity: number, cities: City[], act: Act): void {
       if (apart <= reach) rate(city, { kind: 'city', zone: other.zone }, apart);
     }
     map.offMapPorts.forEach((port, index) => {
-      const apart = hexesApart(ctx, site, port.hex);
-      if (apart <= reach) rate(city, { kind: 'port', port: index }, apart);
+      // A sea exit is in reach of every port, however far; a land port within the longer range of the caravans.
+      // The straight distance says little about either, so an off-map port is rated by the path there is.
+      const to: RouteTarget = { kind: 'port', port: index };
+      if (port.kind === 'sea' && ctx.topo.port[city.zone] !== true) return;
+      if (checkRouteTarget(ctx, polity, city.zone, to) !== null || own.some((route) => route.toPort === index)) return;
+      const found = findRoutePath(ctx, polity, city.zone, to);
+      if (found !== null) rate(city, to, found.path.length - 1);
     });
   }
   options.sort(
@@ -931,7 +945,8 @@ function armyTarget(ctx: Ctx, polity: number, major: boolean, cities: City[]): n
  */
 function navyTarget(ctx: Ctx, polity: number, cities: City[], budget: number): number {
   const { state, topo } = ctx;
-  const coastal = cities.filter((city) => topo.coastal[city.zone] === true).length;
+  // Its ports: the cities by the sea, and those whose river leads to it.
+  const coastal = cities.filter((city) => topo.port[city.zone] === true).length;
   if (coastal === 0 || bestUnit(ctx, polity, 'naval') === null) return 0;
   let wanted = coastal * AI.shipsPerCoastalCity;
   for (const unit of state.units) {
@@ -1176,13 +1191,13 @@ function chooseBuild(ctx: Ctx, polity: number, city: City, cities: City[], plans
       if (state.zoneOwner[zone] === polity && state.cities[zone] === null && can(item)) return item;
     }
   }
-  // A coastal city builds the next warship: at once in a war, after its first buildings at peace.
+  // A port builds the next warship: at once in a war, after its first buildings at peace.
   const ship = bestUnit(ctx, polity, 'naval');
   const shipyard =
     ship !== null &&
     plans.navy < plans.navyWanted &&
     plans.barracks < plans.maxBarracks &&
-    ctx.topo.coastal[city.zone] === true &&
+    ctx.topo.port[city.zone] === true &&
     can({ kind: 'unit', unit: ship.id });
   if (shipyard && ship !== null && plans.atWar) return { kind: 'unit', unit: ship.id };
   // At war, a city near the enemy gets its airfield before anything else it would build.
@@ -1506,10 +1521,8 @@ function commandUnits(ctx: Ctx, polity: number, major: boolean, cities: City[], 
   if (field !== null) units.sort((a, b) => (field[a.hex] as number) - (field[b.hex] as number) || a.id - b.id);
   const warships = units.some(isWarship);
   const fleet = warships ? fleetField(ctx, polity, cities, units, focus) : null;
-  // Where a battered ship goes to mend: the waters of its own coastal cities.
-  const harbours = warships
-    ? cities.filter((city) => ctx.topo.coastal[city.zone] === true).flatMap((city) => watersBy(ctx, at(map.zones, city.zone).siteHex))
-    : [];
+  // Where a battered ship goes to mend: the waters of its own ports.
+  const harbours = warships ? cities.flatMap((city) => portWaters(ctx, city.zone)) : [];
   const home = fleet !== null && harbours.length > 0 ? seaField(ctx, polity, harbours) : null;
 
   /** Where idle units camp, worked out when the first of them needs it. */
@@ -1640,7 +1653,7 @@ function fleetField(ctx: Ctx, polity: number, cities: City[], units: Unit[], foc
     else for (const hex of watersBy(ctx, site)) goals.add(hex);
   }
   if (goals.size === 0) {
-    const ports = cities.filter((city) => topo.coastal[city.zone] === true).map((city) => at(map.zones, city.zone).siteHex);
+    const ports = cities.filter((city) => topo.port[city.zone] === true).map((city) => topo.roadstead[city.zone] as number);
     for (const unit of state.units) {
       if (unit.owner === NO_POLITY || unit.owner === polity || !atWar(ctx, polity, unit.owner)) continue;
       if (topo.water[unit.hex] !== 1 || unitDef(unit.type).strength <= 0 || !canSee(ctx, polity, unit.hex)) continue;

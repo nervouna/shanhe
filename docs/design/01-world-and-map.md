@@ -95,7 +95,7 @@ India, Central Asia, New Guinea, the tip of Alaska and any other land inside the
 
 - is rendered with complete terrain, the same as the play area;
 - has no owner and cannot be entered;
-- has trade ports on its edge, used as off-map trade partners. A trade route to a port ends on the hex next to it: on land for a land port, on water for a sea exit.
+- has trade ports on its edge, used as off-map trade partners. A trade route to a port ends on the hex next to it: on land for a land port, on water for a sea exit. Where no land hex that a caravan can stand on touches a land port, the route ends on the nearest one within 2 hexes: 大宛 lies behind a mountain. The ranges are in [03-gameplay.md](03-gameplay.md): 40 hexes by land to a land port, and no limit over the sea to a sea exit.
 
 The terrain inside the visible frame is always complete. Nothing is cut off at the play boundary.
 

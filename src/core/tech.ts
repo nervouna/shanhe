@@ -361,7 +361,7 @@ export function suggestResearch(ctx: Ctx, polity: number): TechId | null {
   const weights = fighting ? AI.researchAtWar : AI.researchAtPeace;
   let coastal = false;
   for (const city of ctx.state.cities) {
-    if (city !== null && city.owner === polity && ctx.topo.coastal[city.zone] === true) coastal = true;
+    if (city !== null && city.owner === polity && ctx.topo.port[city.zone] === true) coastal = true;
   }
   const oldest = Math.min(...open.map((tech) => TECHS[tech].era));
   // The leader's style adds to the kinds of tech it cares for.
