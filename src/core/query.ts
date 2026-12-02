@@ -29,7 +29,7 @@ import type { Track } from './power.ts';
 import { isNation, vassalsOf } from './relations.ts';
 import { eraOf, hasResource, openTechs, ownsResource, researches, upgradeTargetFor } from './tech.ts';
 import { checkRoute, checkRouteTarget, findRoutePath, routeIncome, routeSlots, routesOf } from './trade.ts';
-import { capitalsHeld, contenders, needsSupply, supplyOf } from './turn.ts';
+import { capitalsHeld, contenders, mayWin, needsSupply, supplyOf } from './turn.ts';
 import { NO_POLITY } from './types.ts';
 import type {
   Action,
@@ -717,4 +717,16 @@ export function portOf(state: GameState, zone: number): PortInfo {
 export function navigable(state: GameState, hex: number): boolean {
   const { topo } = ctxOf(state);
   return topo.water[hex] === 1 && topo.enterable[hex] === 1;
+}
+
+// ------------------------------------------------------- victory (vassals)
+
+/**
+ * True if `polity` is among those that can win and is barred from winning
+ * right now because it is a vassal: it is passed over for every victory
+ * until it is free again, and what it has built and earned stands.
+ */
+export function victoryBarred(state: GameState, polity: number): boolean {
+  const ctx = ctxOf(state);
+  return contenders(ctx).includes(polity) && !mayWin(ctx, polity);
 }

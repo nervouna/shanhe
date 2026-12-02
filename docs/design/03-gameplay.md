@@ -196,6 +196,7 @@ An agreement is proposed with an action. An AI answers at once; a human player g
 - A vassal pays 20% of its income (city gold and trade routes) to its overlord each turn. It joins every war its overlord enters and leaves it when its overlord makes peace. It cannot declare war or make peace itself, and war is declared on its overlord, not on it. Overlord and vassal have open borders.
 - An overlord can release a vassal at any time. A vassal is also freed when its overlord loses its own capital or is annexed, or itself becomes a vassal. A vassal that has come to dislike an overlord too weak to hold it leaves by itself (see the balance of power under [Favour](#favour)).
 - For the Conquest victory a major nation's original capital held by a vassal counts for the overlord.
+- A vassal cannot win the game while it is a vassal (see [Victory](#victory)).
 
 ### Resource deals
 
@@ -222,6 +223,20 @@ An agreement is proposed with an action. An AI answers at once; a human player g
 The 12 major nations are the full-AI list fixed at game setup. A player who picks one of them already holds one of the six capitals; a player who picks any other nation must capture all six. That difference is an accepted difficulty choice.
 
 Economic victory counts cumulative income, not gold held, so that spending is never penalised. Only the 12 major nations and the player are ranked; simplified-AI nations cannot win it.
+
+The result is looked for when a turn ends, after everybody has moved: Conquest first, then the project, then, when turn 150 ends, the count of income.
+
+**Dead heats.** Cities finish what they build when the turn ends, so two nations can complete the Tiangong project in the same turn, and two can come to hold their six capitals in the same turn. A dead heat is settled on what the nations have achieved, one measure after the other, each only among those the measures before it left level:
+
+| Victory | Settled on, in order |
+|---|---|
+| Conquest | The capitals held (its vassals' included), the strength of its army, the income it has earned in all |
+| Science | The science it has gathered in all, its culture in all, the income it has earned in all |
+| Economic | The income it has earned in all, the science it has gathered in all, its culture in all |
+
+Should every measure be level, the game's own dice (its seed) decide. The order in which the nations stand on the map never does.
+
+**A vassal wins nothing.** While a nation is somebody's vassal it is passed over for all three victories. Nothing is taken from it: the capitals it holds count for its overlord's Conquest as before, the stages of the project it has built stand and it may go on building them, and its income goes on being counted. But a vassal that completes the project does not win, and its overlord is not credited with the project; the game goes on. If the vassal is free again (its overlord releases it, loses its own capital, is annexed or becomes a vassal itself, or the vassal leaves an overlord too weak to hold it), it is a contender from that turn: a finished project wins when that turn ends, unless somebody else has won first. When turn 150 ends, the Economic victory goes to the richest contender that is nobody's vassal. The AI plays a vassal as it plays any nation: it goes on with the project it has started and with its economy, since freedom gives both their worth back; an AI overlord never releases a vassal.
 
 ## Difficulty
 
@@ -252,7 +267,8 @@ In an observer game every major nation is the AI's.
 - **The size of armies.** No AI plans an army beyond its supply limit. At peace a leader out for conquest keeps the whole limit under arms and recruits before its cities' first buildings; the others keep 60% of it (80% for a nation without an ambition) and recruit half of that first. At war every leader fills the limit, and a leader out for conquest pays for units beyond it as long as the surcharge stays under 70% of its spare income. At a fallen capital it takes the owner as a vassal when it is 1.5 times as strong. A nation on the simplified AI keeps one garrison per city and one unit in the field.
 - **Fog.** The AI plans its steps with what its polity sees: a unit in the fog does not stand in its way. If the rules then refuse the step, the unit stays where it is for the turn and looks for no other way, so a refusal tells it nothing.
 - **Armies.** An army goes round units of other polities that stand in its way, and a column that is held up spreads out. A unit with no orders does not stay at the gates of its city, where new units muster. At war, a city within 10 hexes of an enemy city builds its airfield before anything else (and a major buys it), and a nation at war or out for conquest researches Aviation before the other techs of its kind. Every city with an airfield strikes each turn at the enemy unit it sees in reach that it hurts most, or failing that at an enemy city that still stands.
-- **Peace.** A major sues for peace at war weariness 35 (a leader out for conquest at 55), after 24 turns in which the enemy has lost no city (a leader out for conquest after 36: a siege takes its time), or when its army is less than 60% of the enemy's. It accepts a peace that makes the other its vassal while it has room for one.
+- **Peace.** A major sues for peace at war weariness 35 (a leader out for conquest at 55), after 24 turns in which the enemy has lost no city (a leader out for conquest after 36: a siege takes its time), or when its army is less than 60% of the enemy's. Asked for peace, it agrees for the first two of those reasons, or when its own army is less than 1.4 times the proposer's: it fights on only while it is clearly the stronger, by the same ratio at which it would start a war. Every nation that is no major agrees to any peace. It accepts a peace that makes the other its vassal while it has room for one.
+- **The first turns.** No AI declares a war before turn 12, of its own or of containment: the opening belongs to the first cities and buildings. Wars it is drawn into through an alliance are not held back.
 - The simplified AI uses policy cards and accepts agreements, but proposes none and opens no trade routes.
 
 ## Turn pacing

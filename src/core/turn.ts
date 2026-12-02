@@ -17,7 +17,8 @@ import {
 } from './data.ts';
 import type { Yields } from './data.ts';
 import { YIELD_KEYS, processCity } from './cities.ts';
-import { at, atWar, dropKey, ownerOf, polityOf, removeUnit, warCount } from './context.ts';
+import { militaryStrength } from './combat.ts';
+import { at, atWar, dropKey, ownerOf, polityOf, random, removeUnit, warCount } from './context.ts';
 import type { Ctx } from './context.ts';
 import { processInfluence } from './cityStates.ts';
 import { endDeal, processDiplomacy } from './diplomacy.ts';
@@ -130,24 +131,67 @@ function tributeTrade(ctx: Ctx, unit: Unit): number {
   return ctx.state.cities[zone] === null ? 0 : gold;
 }
 
-function findResult(ctx: Ctx): GameResult | null {
-  const { state } = ctx;
-  const candidates = contenders(ctx);
-  const needed = conquestTarget(state.majors.length);
-  for (const polity of candidates) {
-    if (capitalsHeld(ctx, polity) >= needed) return { kind: 'conquest', winner: polity, turn: state.turn };
+/**
+ * True if `polity` can be declared the winner right now: it is nobody's
+ * vassal. A vassal wins nothing while it is one; what it has built and
+ * earned stands, and counts again from the turn it is free.
+ */
+export function mayWin(ctx: Ctx, polity: number): boolean {
+  return polityOf(ctx, polity).overlord === NO_POLITY;
+}
+
+/**
+ * The one of `tied` that stands highest on the measures, taken in order:
+ * each measure only separates those the ones before it left level. If every
+ * measure is level, the game's own dice decide. The order of the polities
+ * on the map never does.
+ */
+export function breakTie(ctx: Ctx, tied: readonly number[], measures: readonly ((polity: number) => number)[]): number {
+  let level = [...tied];
+  for (const measure of measures) {
+    if (level.length < 2) break;
+    const values = level.map(measure);
+    const top = Math.max(...values);
+    level = level.filter((_, index) => values[index] === top);
   }
-  for (const polity of candidates) {
-    if (polityOf(ctx, polity).projectStage >= PROJECT.stages.length) {
-      return { kind: 'science', winner: polity, turn: state.turn };
-    }
+  return level.length === 1 ? at(level, 0) : at(level, Math.floor(random(ctx) * level.length));
+}
+
+/**
+ * The result of the game as the state stands at the end of a turn, or null
+ * while nobody has won. Conquest is looked at before the project, the
+ * project before the count of income at the last turn. Only a contender
+ * that is nobody's vassal can win. Where several meet a condition in the
+ * same turn, a dead heat is settled on what they have achieved:
+ *
+ * - Conquest: the capitals held, then the strength of the army, then income.
+ * - Science: the science gathered in all, then the culture, then income.
+ * - Economic: the income earned in all, then the science, then the culture.
+ */
+export function victoryResult(ctx: Ctx): GameResult | null {
+  const { state } = ctx;
+  const candidates = contenders(ctx).filter((polity) => mayWin(ctx, polity));
+  const income = (polity: number): number => polityOf(ctx, polity).grossIncome;
+  const science = (polity: number): number => polityOf(ctx, polity).science;
+  const culture = (polity: number): number => polityOf(ctx, polity).culture;
+  const needed = conquestTarget(state.majors.length);
+  const conquerors = candidates.filter((polity) => capitalsHeld(ctx, polity) >= needed);
+  if (conquerors.length > 0) {
+    const winner = breakTie(ctx, conquerors, [(polity) => capitalsHeld(ctx, polity), (polity) => militaryStrength(ctx, polity), income]);
+    return { kind: 'conquest', winner, turn: state.turn };
+  }
+  const finished = candidates.filter((polity) => polityOf(ctx, polity).projectStage >= PROJECT.stages.length);
+  if (finished.length > 0) {
+    return { kind: 'science', winner: breakTie(ctx, finished, [science, culture, income]), turn: state.turn };
   }
   if (state.turn < state.lastTurn) return null;
-  let winner = -1;
-  for (const polity of candidates) {
-    if (winner < 0 || polityOf(ctx, polity).grossIncome > polityOf(ctx, winner).grossIncome) winner = polity;
-  }
-  return winner < 0 ? null : { kind: 'economic', winner, turn: state.turn };
+  // Should every contender be somebody's vassal, the count is taken among all the living that are free.
+  const ranked =
+    candidates.length > 0
+      ? candidates
+      : state.polities.flatMap((polity, index) => (polity.alive && polity.overlord === NO_POLITY ? [index] : []));
+  if (ranked.length === 0) return null;
+  return { kind: 'economic', winner: breakTie(ctx, ranked, [income, science, culture]), turn: state.turn };
 }
 
 /** Ends the current turn for everybody and, unless the game is over, starts the next one. */
@@ -293,7 +337,7 @@ export function endRound(ctx: Ctx): void {
   // Everybody with a memory adds what it sees now that all have moved.
   rememberSight(ctx);
 
-  const result = findResult(ctx);
+  const result = victoryResult(ctx);
   if (result !== null) {
     state.result = result;
     ctx.events.push({ type: 'gameEnded', result });

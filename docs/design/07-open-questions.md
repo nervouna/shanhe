@@ -22,15 +22,18 @@ Accepted for now; revisit after playtesting.
 11. **Tribes stand where they stood.** Nobody fights them, they never move, and one on a narrow pass closes it to settlers for the whole game. Settlers plan round them; a site behind one stays empty.
 12. **Fear the interface does not list.** The two favour terms of the balance of power are in `FavourStanding.power`; the polity panel lists only `FavourStanding.terms`, so the causes it shows do not add up to the level it shows until it lists both.
 
+13. **Ports the map only half supports.** The map draws rivers on hex edges and stops them short of the coast, and at 70 km to the hex neighbouring rivers touch. The port rule therefore follows hexes with a river on an edge and takes a river to have reached the sea two hexes short of it. That gives 楚, 豫章, 吴 and 淮南 their ports on the Yangtze, as intended, and it also makes river ports of 昆明 and 景洪 (滇), of 万象 and 巴色 (澜沧) and of 郑州 (中州), whose fleets take the water in the Gulf of Tonkin and the Bohai Sea. No ship ever stands on a river: a fleet built upriver appears at the mouth, up to 12 hexes from its city. Drawing the rivers to the sea in the map pipeline would let the rule follow each river alone.
+14. **Trade with the off-map ports is new and untuned.** A land port is in reach of every city within 40 hexes by land (天竺 from 39 city sites, 迦摩缕波 from 68) and the Western Ocean exit of every port, so most nations can now fill a slot with an off-map route worth 13 to 18 gold a turn. 岭南, whose trait doubles such routes, earns 28 to 34 from each.
+
 ## Numbers
 
-13. All yields, costs, strengths and percentages in the docs are directions, not balanced values. The kits of [02-nations.md](02-nations.md) have their numbers, sized against a policy card but not balanced against each other.
-14. Exact hex counts per nation and the city zones of each province come out of the map data pipeline.
+15. All yields, costs, strengths and percentages in the docs are directions, not balanced values. The kits of [02-nations.md](02-nations.md) have their numbers, sized against a policy card but not balanced against each other.
+16. Exact hex counts per nation and the city zones of each province come out of the map data pipeline.
 
 ## Technology
 
-15. English names for nations are romanisations for now; the final English display names are not reviewed.
-16. Audio was not discussed. The procedural rule implies synthesised sound.
+17. English names for nations are romanisations for now; the final English display names are not reviewed.
+18. Audio was not discussed. The procedural rule implies synthesised sound.
 
 ## Resolved on 2026-11-28
 
@@ -44,3 +47,12 @@ Accepted for now; revisit after playtesting.
 - One-city nations stay playable; the imbalance is accepted.
 - Every nation has its architectural family, its difficulty rating and its leader's AI personality, and every kit has its numbers: see [02-nations.md](02-nations.md).
 - Tech prerequisites are drawn in [04-tech-and-policies.md](04-tech-and-policies.md); the stack and layout are in `CLAUDE.md`; the datasets and their licences are in `tools/pipeline/DATA.md`.
+
+## Resolved on 2026-12-02
+
+- Every part of every kit can be used from its nation's own starting land on the shipped map, and a test built from the kit data checks it ([02-nations.md](02-nations.md)).
+- Ports: a city with the sea within 2 hexes, or on a river or lake that leads to the sea within 12, builds the harbour and ships; its ships appear on its roadstead. A lakeside city without a way to the sea builds the harbour only ([03-gameplay.md](03-gameplay.md)).
+- A sea route to a sea exit has no range limit; a land port is reached within 40 hexes, and approached from the nearest land hex where none touches it. The gold a route earns for its length stops at 8.
+- 晋's, 骆越's and 夜郎's traits are reworded to the land they have.
+- The deal list shows the price the rules ask and pay, the seller's kit included.
+- Dead heats are settled on science, culture, income, capitals and army, never on the order of the polities; a vassal cannot win while it is a vassal.
