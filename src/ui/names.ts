@@ -10,7 +10,7 @@ import type { MapData } from '../shared/mapData.ts';
 import type { ImportError } from './saves.ts';
 
 /** `noPath` and `unseen` are the interface's own: no way there, and a target the player's nation does not see. */
-export function rejectText(reason: RejectReason | 'noPath' | 'unseen'): string {
+export function rejectText(reason: RejectReason | 'noPath' | 'unseen' | 'noSettleSite'): string {
   const key: TranslationKey = `reject.${reason}`;
   return t(key);
 }
@@ -141,6 +141,17 @@ export function resourceName(map: MapData, id: string): string {
 }
 
 /** The name of an off-map port by its index into `MapData.offMapPorts`. */
+/**
+ * What kind of port a city is, as the city panel says it: a sea port (by
+ * the sea, or with the sea within reach), a river port (its waterway leads
+ * to the sea) or a lake harbour (a harbour, but no ships). Null for a city
+ * that is no port.
+ */
+export function portKindName(by: 'coast' | 'sea' | 'river' | 'lake' | null): string | null {
+  if (by === null) return null;
+  return t(by === 'river' ? 'port.river' : by === 'lake' ? 'port.lake' : 'port.sea');
+}
+
 export function portName(map: MapData, port: number): string {
   const entry = map.offMapPorts[port];
   if (entry === undefined) return '';

@@ -531,7 +531,9 @@
         gap: var(--s2);
         margin-top: var(--s4);
       }
+      /* in the page it comes before the list of nations, so that Tab reaches Continue first; on screen it is the foot */
       .cover-list footer {
+        order: 1;
         padding-top: var(--s3);
         border-top: 1px solid var(--line);
       }
@@ -668,6 +670,20 @@
       /* the end of the game lies above everything: the HUD, its panels and notifications, the overlays and the toast */
       #end {
         z-index: 7;
+      }
+      /* a question that waits for a yes or a no: a small card over the game */
+      #confirm {
+        z-index: 6;
+      }
+      .card.dialog {
+        width: min(460px, 100%);
+      }
+      #ui .card.dialog h1 {
+        font-size: 24px;
+      }
+      #confirm-lines {
+        margin: 0 0 var(--s2);
+        color: var(--dim);
       }
 
       /* the HUD */
@@ -818,6 +834,28 @@
         max-width: calc(100% - 540px);
         padding: var(--s2) var(--s3);
         transform: translateX(-50%);
+      }
+      /* the six keys that move the selected piece, laid out like the hexes around it */
+      #unit-keys {
+        display: grid;
+        gap: 2px;
+        width: 46px;
+        color: var(--dim);
+      }
+      #unit-keys .key-row {
+        display: flex;
+        justify-content: center;
+        gap: 2px;
+      }
+      #unit-keys .key-row:nth-child(2) {
+        justify-content: space-between;
+      }
+      #unit-keys kbd {
+        width: 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        font: 10px/14px var(--sans);
+        text-align: center;
       }
       /* a piece as on the board: the era's material, the nation's band, the character on top */
       .piece {

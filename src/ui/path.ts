@@ -146,7 +146,15 @@ function isHex(state: GameState, hex: number): boolean {
  */
 export function findPath(state: GameState, unitId: number, target: number, within = 0): Path | null {
   const unit = unitWithId(state, unitId);
-  if (unit === null || !isHex(state, target)) return null;
+  return unit === null ? null : findPathOf(state, unit, target, within);
+}
+
+/**
+ * {@link findPath} for a unit that need not be in the state: one that is
+ * only thought of, a settler a city has not built yet.
+ */
+export function findPathOf(state: GameState, unit: Readonly<Unit>, target: number, within = 0): Path | null {
+  if (!isHex(state, target)) return null;
   const found = search(
     state,
     unit,
@@ -164,6 +172,16 @@ export function findPath(state: GameState, unitId: number, target: number, withi
   hexes.reverse();
   turns.reverse();
   return { hexes, turns, total: turns.at(-1) ?? 0 };
+}
+
+/**
+ * True if the unit has a way to at least one of the hexes: one search that
+ * ends at the first of them it reaches, where asking {@link findPathOf} for
+ * each would search the map once per hex.
+ */
+export function reachesAny(state: GameState, unit: Readonly<Unit>, targets: ReadonlySet<number>): boolean {
+  if (targets.size === 0) return false;
+  return search(state, unit, (hex) => targets.has(hex), Infinity).end >= 0;
 }
 
 /** The steps of {@link findPath} that the unit can take in the current turn. */

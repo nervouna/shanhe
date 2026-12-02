@@ -476,7 +476,7 @@ export function checkItem(ctx: Ctx, city: City, item: BuildItem, queued = false)
       const reason = checkUnit(ctx, city.owner, def);
       if (reason !== null) return reason;
       // Ships are built in a port: by the sea, or on a waterway that leads to it.
-      if (def.domain === 'sea' && topo.port[city.zone] !== true) return 'needsCoast';
+      if (def.domain === 'sea' && topo.port[city.zone] !== true) return 'needsPort';
       return null;
     }
     case 'building': {

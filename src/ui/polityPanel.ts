@@ -243,8 +243,12 @@ export function polityPanel(view: View, polity: number, onClose: () => void): HT
           data: { control: control.id, action: control.kind, refused: control.reason ?? '' },
           disabled: control.reason !== null || view.busy,
           onClick: () => {
-            view.act(control.action);
-            view.refresh();
+            // a war ends agreements, deals and routes at once: the player is asked first
+            if (control.kind === 'declareWar') view.confirmWar(polity);
+            else {
+              view.act(control.action);
+              view.refresh();
+            }
           },
         },
         el('span', { class: 'option-name', text: controlLabel(state, control) }),

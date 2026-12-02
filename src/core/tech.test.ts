@@ -438,7 +438,7 @@ describe('strategic resources', () => {
     const ironclad: BuildItem = { kind: 'unit', unit: 'ironclad' };
     expect(build(learn(base, JIA, ['steamEngine', 'steelmaking']), ironclad)).toBe('needsResource');
     const coaly = createGame(withResource(map, 'coal', [spot]), { seed: 3, player: 'jia', majors: [] });
-    expect(build(learn(coaly, JIA, ['steamEngine', 'steelmaking']), ironclad)).toBe('needsCoast');
+    expect(build(learn(coaly, JIA, ['steamEngine', 'steelmaking']), ironclad)).toBe('needsPort');
     expect(build(learn(coaly, JIA, ['steelmaking']), ironclad)).toBe('needsResource');
     // Petrochemicals alone does not reveal the oil its units need.
     const oily = createGame(withResource(map, 'oil', [spot]), { seed: 3, player: 'jia', majors: [] });
