@@ -122,6 +122,8 @@ Tilt-shift depth of field, ambient occlusion, tone mapping, slight bloom, anti-a
 
 On the WebGL fallback ambient occlusion and bloom stay off at every tier.
 
+Ambient occlusion and bloom are soft, so they are computed at a share of the picture's resolution: half of it, and less in a large window, where each has a budget of pixels (a million for ambient occlusion, half a million for the first level of bloom, counted at full render scale). The share does not change with the render scale, so the cost of the finish follows the scale like the rest of the frame.
+
 ## Political map
 
 Zoomed out, the realistic ground crossfades into a political map: nations filled with their colours over lightly shaded relief, borders bright, and one name per nation laid out along the shape of its territory and sized to it, in Chinese or English.
@@ -145,7 +147,12 @@ Terrain is always visible; fog hides only foreign units and city details, and ou
 ## Performance targets
 
 - 60 fps on laptops and tablets of the last few years; older devices drop a quality tier and hold 30 fps.
-- Quality tiers: low, medium, high and auto. Auto is the default: it lowers the internal resolution when frames run long and restores it when they do not. The other tiers hold a fixed resolution and terrain detail.
+- Quality tiers: low, medium, high and auto. Auto is the default: it adapts the internal resolution (the render scale, in steps from 1 down to 0.5) to hold 60 fps. The other tiers hold a fixed resolution and terrain detail; `high` draws every pixel of the display up to a pixel ratio of 2, which in a very large window is more than an integrated GPU draws 60 times a second.
+- How auto decides. On WebGPU the renderer reads how long the GPU worked on a frame from the GPU's own clock, which, unlike the time between frames, is not rounded up to the display's refresh. From it the scale goes straight to the highest step that fits the frame budget and steps up when a higher one would fit, by an estimate that tells the part of a frame that follows the pixels from the part that does not; only where it has seen one scale alone and the GPU has plenty of room does it try the next step, after seven calm seconds. Frames that came late because the page was busy (terrain coming in, a turn being drawn) lower nothing. Without that clock (the WebGL fallback) it works from the time between frames: a bad third of a second costs a step, a higher scale is tried after seven calm seconds at the earliest, given up within a few frames if it does not hold, and tried again after twice the wait.
+- Memory stays bounded however far the camera travels and however many games are played: what leaves the scene for good is released through the renderer, and the frame statistics count what the renderer holds (render objects, geometries, textures, pipelines).
+- A change of the board redraws what changed: a city is generated again only when its own data changed, a stretch of road or a trade route is laid on the ground only when its course did, and the ground's shadow maps are drawn again only where houses went or came.
+- What the board can show is drawn once while the page loads, behind the loading indicator, so that nothing has to be compiled when a piece is first selected or a forest first comes into view.
+- The page's whole download stays under 6 MB. The heightmap, the largest part, is stored in steps of 2 m (finer within a few metres of sea level, coarser on the deep sea floor) and shipped packed (see `tools/pipeline/README.md`).
 - WebGPU first, with a WebGL fallback for browsers without it.
 - Three.js's WebGPU side changes fast. Check the current documentation before relying on a specific API.
 

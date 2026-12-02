@@ -398,5 +398,158 @@ test('the default page draws frames and follows the language switch', async ({ p
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
   // the page keeps drawing after the switch
   await drawFrames(page, 2);
+  // the loading indicator went with the first frame; the fixture has no heightmap file
+  await expect(page.locator('#loading')).toHaveCount(0);
+  await expect(page.locator('#map')).toHaveAttribute('data-relief', 'hexes');
+  expect(errors).toEqual([]);
+});
+
+test('what the board can show is compiled while the page loads, and an unchanged scene builds nothing', async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto('/?map=fixture');
+  await waitForFrames(page, MIN_FRAMES);
+
+  const counters = (): Promise<{
+    pipelines: number;
+    renderObjects: number;
+    geometries: number;
+    cities: number;
+    props: number;
+    lines: number;
+    meshes: number;
+  }> =>
+    page.evaluate(() => {
+      const stats = window.__shanhe?.render.renderer.getStats();
+      if (stats === undefined) throw new Error('window.__shanhe is not set');
+      return { pipelines: stats.pipelines, renderObjects: stats.renderObjects, geometries: stats.geometries, ...stats.sceneBuilds };
+    });
+  const loaded = await counters();
+  expect(loaded.pipelines).toBeGreaterThan(5);
+  expect(loaded.renderObjects).toBeGreaterThan(0);
+  expect(loaded.geometries).toBeGreaterThan(0);
+
+  // a scene with one of everything, set by hand; `grown` makes the second city larger
+  const setScene = (grown: boolean): Promise<void> =>
+    page.evaluate((larger) => {
+      const shanhe = window.__shanhe;
+      if (shanhe === undefined) throw new Error('window.__shanhe is not set');
+      const map = shanhe.state.map;
+      const sites = map.zones.slice(0, 4).map((zone) => zone.siteHex);
+      const first = sites[0] as number;
+      shanhe.render.renderer.setScene({
+        units: [{ id: 1, hex: first + 1, polity: 0, character: '兵', unique: false, era: 0, hp: 1 }],
+        cities: sites.map((hex, i) => ({ hex, polity: i % 2, population: i === 1 && larger ? 14 : 5, name: `City ${i}`, walls: i === 0 })),
+        ownerOverrides: new Map(),
+        fog: null,
+        improvements: new Map([[first + 2, 1]]),
+        roads: new Map([
+          [first, 1],
+          [first + 1, 1],
+        ]),
+        routes: [{ path: [first, first + 1, first + 2], polity: 0, sea: false }],
+      });
+    }, grown);
+
+  await setScene(false);
+  const built = await counters();
+  expect(built.cities - loaded.cities).toBe(4);
+  expect(built.props - loaded.props).toBe(1);
+  expect(built.lines - loaded.lines).toBeGreaterThanOrEqual(2);
+
+  // the same scene again builds nothing
+  await setScene(false);
+  expect(await counters()).toEqual(built);
+  // one city changed: one city is generated, and nothing else
+  await setScene(true);
+  const changed = await counters();
+  expect(changed.cities - built.cities).toBe(1);
+  expect(changed.props).toBe(built.props);
+  expect(changed.lines).toBe(built.lines);
+
+  // first use of the aids for an order, an animation with its dust, the near view and the far view
+  const site = await page.evaluate(() => window.__shanhe?.state.map.zones[0]?.siteHex ?? 0);
+  await page.evaluate((hex) => {
+    const renderer = window.__shanhe?.render.renderer;
+    if (renderer === undefined) throw new Error('window.__shanhe is not set');
+    renderer.setHighlights([{ hex, color: 0xffcc00 }]);
+    renderer.setSelectionAids({ reachable: [hex, hex + 1, hex + 2], path: { hexes: [hex + 1, hex + 2], turnEnds: [1] }, attackTarget: hex + 2 });
+    renderer.focusHex(hex, { distance: 0, immediate: true });
+  }, site);
+  await drawFrames(page, 3);
+  await page.evaluate((hex) => window.__shanhe?.render.renderer.play([{ type: 'move', unit: 1, path: [hex + 1, hex + 2] }]), site);
+  await page.evaluate(() => window.__shanhe?.render.renderer.setCamera({ distance: Infinity }, true));
+  await drawFrames(page, 3);
+  const used = await counters();
+  // nothing had to be compiled for any of it
+  expect(used.pipelines).toBe(loaded.pipelines);
+
+  // near and far again: what the renderer holds is what it held the first time
+  const round = async (): Promise<{ renderObjects: number; geometries: number }> => {
+    await page.evaluate(() => window.__shanhe?.render.renderer.setCamera({ distance: 0 }, true));
+    await drawFrames(page, 3);
+    await page.evaluate(() => window.__shanhe?.render.renderer.setCamera({ distance: Infinity }, true));
+    await drawFrames(page, 3);
+    const now = await counters();
+    return { renderObjects: now.renderObjects, geometries: now.geometries };
+  };
+  const once = await round();
+  const twice = await round();
+  expect(twice.renderObjects).toBeLessThanOrEqual(once.renderObjects);
+  expect(twice.geometries).toBeLessThanOrEqual(once.geometries);
+  expect((await counters()).pipelines).toBe(loaded.pipelines);
+
+  expect(errors).toEqual([]);
+});
+
+test('the real map loads behind an indicator, from the packed heightmap and the site alone', async ({ page }) => {
+  const errors = collectErrors(page);
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(request.url()));
+  // the reader's language is English; the indicator says so once the page's code runs
+  await page.addInitScript(() => {
+    try {
+      window.localStorage.setItem('shanhe.language', 'en');
+    } catch {
+      // no storage: the page falls back to its default language
+    }
+  });
+  // the heightmap is held back until the indicator has been looked at: nothing here waits for a moment
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/data/map.height.bin', async (route) => {
+    await held;
+    await route.continue();
+  });
+
+  // the indicator is in the page as it is served, before any script
+  const served = await (await page.request.get('/')).text();
+  expect(served).toContain('id="loading"');
+  expect(served).toMatch(/载入中 · Loading/);
+
+  // nothing is drawn: the map is loaded and unpacked all the same
+  await page.goto('/?render=off', { waitUntil: 'commit' });
+  const indicator = page.locator('#loading');
+  await expect(indicator).toBeVisible();
+  await expect(page.locator('#loading-text')).toHaveText('Loading the map');
+  expect(await page.evaluate(() => window.__shanhe === undefined)).toBe(true);
+
+  release();
+  await page.waitForFunction(() => window.__shanhe !== undefined, null, { timeout: 150_000 });
+  await expect(indicator).toHaveCount(0);
+  // the relief comes from the heightmap file, not from the hex elevations
+  await expect(page.locator('#map')).toHaveAttribute('data-relief', 'heightmap');
+  const map = await page.evaluate(() => {
+    const heightmap = window.__shanhe?.state.map.heightmap;
+    return heightmap === undefined ? null : { encoding: heightmap.encoding, metresPerUnit: heightmap.metresPerUnit };
+  });
+  expect(map).toEqual({ encoding: 'predicted-deflate-raw', metresPerUnit: 0.5 });
+
+  // every request went to the site itself
+  const origin = new URL(page.url()).origin;
+  expect(requests.length).toBeGreaterThan(10);
+  expect(requests.filter((url) => new URL(url).origin !== origin && !url.startsWith('data:') && !url.startsWith('blob:'))).toEqual([]);
+  expect(requests.some((url) => url.endsWith('/data/map.height.bin'))).toBe(true);
   expect(errors).toEqual([]);
 });

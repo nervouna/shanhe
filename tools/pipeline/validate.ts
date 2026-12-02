@@ -17,6 +17,9 @@ import {
   isWaterTerrain,
 } from '../../src/shared/mapData.ts';
 import type { MapData } from '../../src/shared/mapData.ts';
+import { HEIGHTMAP_ENCODING } from '../../src/shared/heightCodec.ts';
+import { HEIGHTMAP_BASE_METRES, HEIGHTMAP_METRES_PER_UNIT } from './config.ts';
+import { heightSample, sampleMetres } from './heightFile.ts';
 import { edgeCorners, edgeKey } from './hexEdges.ts';
 
 /** What the map must satisfy (issue #4 and `docs/design/01-world-and-map.md`). */
@@ -38,7 +41,51 @@ export const RULES = {
   minLandPorts: 3,
   minSeaPorts: 2,
   maxHeightmapWidth: 4096,
+  /**
+   * Largest size of `public/data` in bytes, the heightmap included: with the
+   * page's scripts the whole download stays under 6 MB.
+   */
+  maxDataBytes: 4_300_000,
 } as const;
+
+/**
+ * Checks the heightmap file against its description and the form the
+ * pipeline writes it in (`heightFile.ts`).
+ *
+ * @param samples the file, unpacked.
+ * @param fileBytes size of the heightmap file.
+ * @param totalBytes size of everything in `public/data`.
+ * @returns what is wrong, one line each; empty if nothing is.
+ */
+export function validateHeightmap(map: MapData, samples: Uint16Array, fileBytes: number, totalBytes: number): string[] {
+  const errors: string[] = [];
+  const h = map.heightmap;
+  if (h.encoding !== HEIGHTMAP_ENCODING) errors.push(`heightmap encoding is ${String(h.encoding)}, expected ${HEIGHTMAP_ENCODING}`);
+  if (samples.length !== h.width * h.height) {
+    errors.push(`heightmap file holds ${samples.length} samples, expected ${h.width} x ${h.height}`);
+    return errors;
+  }
+  if (h.metresPerUnit !== HEIGHTMAP_METRES_PER_UNIT || h.baseMetres !== HEIGHTMAP_BASE_METRES) {
+    errors.push(`heightmap is described as ${h.metresPerUnit} m per unit from ${h.baseMetres} m, the pipeline writes ${HEIGHTMAP_METRES_PER_UNIT} m from ${HEIGHTMAP_BASE_METRES} m`);
+  }
+  // every sample is one the pipeline stores: on the step that holds at its elevation
+  let offGrid = 0;
+  let lowest = Infinity;
+  let highest = -Infinity;
+  for (const value of samples) {
+    const metres = sampleMetres(value);
+    lowest = Math.min(lowest, metres);
+    highest = Math.max(highest, metres);
+    if (heightSample(metres) !== value) offGrid++;
+  }
+  if (offGrid > 0) errors.push(`${offGrid} heightmap samples are not on the steps the pipeline stores (see heightFile.ts)`);
+  if (lowest <= HEIGHTMAP_BASE_METRES || lowest > -5000) errors.push(`the lowest heightmap sample is at ${lowest} m`);
+  if (highest < 6000 || highest > 9000) errors.push(`the highest heightmap sample is at ${highest} m`);
+  if (totalBytes > RULES.maxDataBytes) {
+    errors.push(`public/data holds ${totalBytes} bytes (${fileBytes} of them the heightmap), over ${RULES.maxDataBytes}`);
+  }
+  return errors;
+}
 
 export interface PolityRow {
   readonly id: string;

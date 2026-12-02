@@ -3,6 +3,7 @@
  * tests. Only tests import this file; it runs in Node and nowhere else.
  */
 
+import { decodeHeightSamples } from '../shared/heightCodec.ts';
 import { parseMapData } from '../shared/mapData.ts';
 import type { MapData } from '../shared/mapData.ts';
 
@@ -10,6 +11,11 @@ import type { MapData } from '../shared/mapData.ts';
 interface FileSystem {
   readFileSync(path: URL): Uint8Array;
   readdirSync(path: URL): string[];
+}
+
+/** The part of Node's `zlib` this file uses. */
+interface Inflater {
+  inflateRawSync(data: Uint8Array): Uint8Array;
 }
 
 export interface RealMap {
@@ -31,10 +37,9 @@ export function loadRealMap(): Promise<RealMap> {
       if (file.endsWith('.bin') && file !== 'map.height.bin') buffers[file] = fs.readFileSync(new URL(file, dir));
     }
     const map = parseMapData(new TextDecoder().decode(fs.readFileSync(new URL('map.json', dir))), buffers);
-    const bytes = fs.readFileSync(new URL(map.heightmap.file, dir));
-    const heightmap = new Uint16Array(map.heightmap.width * map.heightmap.height);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    for (let i = 0; i < heightmap.length; i++) heightmap[i] = view.getUint16(i * 2, true);
+    const zlib = (await import(/* @vite-ignore */ ['node', 'zlib'].join(':'))) as Inflater;
+    const packed = fs.readFileSync(new URL(map.heightmap.file, dir));
+    const heightmap = decodeHeightSamples(new Uint8Array(zlib.inflateRawSync(packed)), map.heightmap.width, map.heightmap.height);
     return { map, heightmap };
   })();
   return loaded;

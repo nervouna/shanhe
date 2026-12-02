@@ -4,11 +4,14 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseMapData } from '../../src/shared/mapData.ts';
 import type { MapData } from '../../src/shared/mapData.ts';
+import { unpackHeightmap } from './heightFile.ts';
 
 export const MAP_DIR = join(import.meta.dirname, '..', '..', 'public', 'data');
 
 export interface LoadedMap {
   readonly map: MapData;
+  /** The samples of the heightmap file, unpacked. */
+  readonly heightmap: Uint16Array;
   /** Size of the heightmap file in bytes. */
   readonly heightmapBytes: number;
   /** Size of everything in `public/data`, in bytes. */
@@ -26,5 +29,7 @@ export function loadMap(dir: string = MAP_DIR): LoadedMap {
     }
   }
   const map = parseMapData(json, buffers);
-  return { map, heightmapBytes: statSync(join(dir, map.heightmap.file)).size, totalBytes };
+  const file = new Uint8Array(readFileSync(join(dir, map.heightmap.file)));
+  const heightmap = unpackHeightmap(file, map.heightmap.width, map.heightmap.height);
+  return { map, heightmap, heightmapBytes: file.byteLength, totalBytes };
 }

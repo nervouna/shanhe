@@ -245,6 +245,14 @@ export interface FrameStats {
   readonly frameMs: number;
   /** Time spent in the frame callback in milliseconds, averaged over recent frames. */
   readonly cpuMs: number;
+  /**
+   * Time the GPU spent in the render passes of a recent frame, in
+   * milliseconds, as its timestamp queries report it; `null` where the
+   * browser or the backend has no such queries. Unlike {@link frameMs} it is
+   * not rounded up to the display's refresh interval, so it tells how much
+   * of the frame budget is left.
+   */
+  readonly gpuMs: number | null;
   /** Draw calls of the last frame, shadow pass included. */
   readonly drawCalls: number;
   /** Triangles of the last frame, shadow pass included. */
@@ -296,6 +304,45 @@ export interface FrameStats {
   readonly pieceStacks: number;
   /** How far the cities have turned from models into markers: 0 near, 1 from far away. */
   readonly cityMarkers: number;
+  /**
+   * Render objects the renderer holds, as Three.js counts them in its own
+   * registry: one per mesh that has been drawn and pass it was drawn in.
+   * The number follows what is in view and returns to where it was when the
+   * view does: meshes that left the scene for good are not in it.
+   */
+  readonly renderObjects: number;
+  /** Geometries with buffers on the GPU, as Three.js counts them. Bounded like {@link renderObjects}. */
+  readonly geometries: number;
+  /** Textures on the GPU, render targets and shadow maps included, as Three.js counts them. */
+  readonly textures: number;
+  /**
+   * Render pipelines the renderer has made and holds. What the board can
+   * show is drawn once while the page loads, so that its pipelines exist
+   * before the first frame: selecting a piece, an animation or a change of
+   * zoom adds none. A change of quality tier or of the effects does.
+   */
+  readonly pipelines: number;
+  /** Whether terrain or trees were built in the last frame: the view is still coming in. */
+  readonly streaming: boolean;
+  /**
+   * What {@link Renderer.setScene} has built since the renderer started. The
+   * numbers only grow, and a scene that changes nothing adds nothing: a city
+   * is generated again only when it changed, a stretch of road or a route
+   * only when its course did. Read through {@link Renderer.getStats} they are
+   * up to date at once, not as of the last frame.
+   */
+  readonly sceneBuilds: SceneBuilds;
+}
+
+export interface SceneBuilds {
+  /** City models generated. */
+  readonly cities: number;
+  /** Hexes whose improvement buildings were generated. */
+  readonly props: number;
+  /** Stretches of road and trade routes laid on the ground. */
+  readonly lines: number;
+  /** Instanced meshes made for cities and improvement buildings: a region's first of a shape, or a larger one. */
+  readonly meshes: number;
 }
 
 /** One piece or stack as it is drawn. */

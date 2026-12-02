@@ -19,7 +19,7 @@ import {
 import { hexToWorld, indexToOffset, worldToHex } from '../shared/hex.ts';
 import { getLanguage } from '../shared/i18n.ts';
 import type { Language } from '../shared/i18n.ts';
-import { NO_ZONE } from '../shared/mapData.ts';
+import { Feature, NO_ZONE, isWaterTerrain } from '../shared/mapData.ts';
 import type { MapData } from '../shared/mapData.ts';
 import type { RenderBackend } from '../shared/types.ts';
 import { createAnimator } from './animator.ts';
@@ -39,8 +39,11 @@ import { createClouds } from './clouds.ts';
 import type { Part } from './cityGen.ts';
 import { latitudeTerms } from './climate.ts';
 import { createCameraController } from './controls.ts';
+import { createKeyedCache } from './keyed.ts';
+import type { GroundArea } from './keyed.ts';
 import { createEffects } from './effects.ts';
 import { createSurface, mapWorldRect, surfaceHeightAt, unitsPerMetre } from './heightField.ts';
+import { createGpuTimer } from './gpuTimer.ts';
 import { createGroundLines } from './groundLines.ts';
 import { createHexRaster } from './hexRaster.ts';
 import { POLITICAL_NAMES_FROM, createLabels } from './labels.ts';
@@ -54,12 +57,13 @@ import { pieceFit, steppedScale } from './pieceLayout.ts';
 import { createPieces } from './pieces.ts';
 import { placePoliticalNames } from './politicalNames.ts';
 import { improvementParts } from './props.ts';
+import { liveCounts } from './release.ts';
 import { resolveEffects } from './postEffects.ts';
 import type { PostEffect } from './postEffects.ts';
 import { createPostFx } from './postfx.ts';
 import { QUALITY_SETTINGS, createScaleController, renderPixelRatio } from './renderScale.ts';
 import type { Quality } from './renderScale.ts';
-import type { FrameStats, Renderer, RendererOptions } from './scene.ts';
+import type { FrameStats, Renderer, RendererOptions, SceneBuilds } from './scene.ts';
 import { createMapUniforms } from './shaderLib.ts';
 import { createTerrain } from './terrain.ts';
 import { createTerrainMaterial } from './terrainMaterial.ts';
@@ -110,7 +114,8 @@ export async function createRenderer(
   options: RendererOptions = {},
 ): Promise<Renderer> {
   // edges are smoothed by the finish (`postfx.ts`), not by multisampling
-  const renderer = new WebGPURenderer({ canvas, antialias: false });
+  // the GPU's own timing of the passes, where the browser has it, tells the adaptive scale how much room is left
+  const renderer = new WebGPURenderer({ canvas, antialias: false, trackTimestamp: true });
   await renderer.init();
   const backend: RenderBackend =
     (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true
@@ -160,16 +165,18 @@ export async function createRenderer(
   const postfx = createPostFx(renderer, scene, labelScene, camera);
 
   const hexCount = mapData.width * mapData.height;
+  const map2hex = (row: number, col: number): number => row * mapData.width + col;
 
-  /** Draws what stands on hexes besides cities: the buildings of improvements. */
-  const showProps = (improvements: ReadonlyMap<number, number>): void => {
-    const parts: Part[] = [];
-    const place = (hex: number, local: readonly Part[]): void => {
+  /** The buildings of an improvement, where they stand on the board. */
+  const propModels = createKeyedCache<readonly [hex: number, kind: number], Part[]>(
+    ([hex]) => hex,
+    ([, kind]) => String(kind),
+    ([hex, kind]) => {
       const centre = hexToWorld(indexToOffset(hex, mapData.width), layout);
-      for (const part of local) {
+      return improvementParts(kind, hex).map((part) => {
         const x = centre.x + part.x * layout.size;
         const z = centre.z + part.z * layout.size;
-        parts.push({
+        return {
           ...part,
           x,
           y: surfaceHeightAt(surface, x, z) + part.y * layout.size,
@@ -177,15 +184,23 @@ export async function createRenderer(
           w: part.w * layout.size,
           h: part.h * layout.size,
           d: part.d * layout.size,
-        });
-      }
-    };
-    for (const [hex, kind] of improvements) {
-      if (Number.isInteger(hex) && hex >= 0 && hex < hexCount) place(hex, improvementParts(kind, hex));
-    }
-    props.set(parts);
+        };
+      });
+    },
+  );
+  /**
+   * Draws what stands on hexes besides cities: the buildings of improvements.
+   * Only the hexes whose improvement changed are built again.
+   *
+   * @returns the ground on which buildings went or came.
+   */
+  const showProps = (improvements: ReadonlyMap<number, number>): readonly GroundArea[] => {
+    const { built, removed } = propModels.update([...improvements].filter(([hex]) => validHex(hex)));
+    if (built.length === 0 && removed.length === 0) return [];
+    const changes: [number, readonly Part[] | null][] = removed.map((hex) => [hex, null]);
+    for (const hex of built) changes.push([hex, propModels.get(hex) ?? null]);
+    return props.update(changes).areas;
   };
-  showProps(NO_IMPROVEMENTS);
   const validHex = (hex: number): boolean => Number.isInteger(hex) && hex >= 0 && hex < hexCount;
 
   // the owner of every hex as drawn: the map's, the scene's overrides, and what animations changed
@@ -222,6 +237,8 @@ export async function createRenderer(
   const scaleController = createScaleController({ targetMs: TARGET_FRAME_MS });
   let renderScale = settings.scale ?? 1;
   let pixelRatio = 1;
+  /** Pixels of the picture at render scale 1. */
+  let fullPixels = 0;
   terrain.setEdgeFraction(settings.edgeFraction);
 
   const groundY = (x: number, z: number): number => surfaceHeightAt(surface, x, z);
@@ -243,6 +260,8 @@ export async function createRenderer(
     const height = Math.max(1, canvas.clientHeight);
     // the render scale lives here, so that a change of size does not undo it
     pixelRatio = renderPixelRatio(window.devicePixelRatio, settings, renderScale);
+    const fullRatio = renderPixelRatio(window.devicePixelRatio, settings, 1);
+    fullPixels = width * height * fullRatio * fullRatio;
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
@@ -270,6 +289,8 @@ export async function createRenderer(
   const viewHeight = 2 * Math.tan((CAMERA_FOV * Math.PI) / 360);
   /** Something on the ground that casts a shadow changed: the ground's shadow maps are drawn again. */
   let shadowDirty = true;
+  /** Where houses went or came since the last frame: the ground maps of the cascades that cover them are drawn again. */
+  let shadowAreas: GroundArea[] = [];
   /** The state of the pieces their shadow maps were last drawn for. */
   let piecesDrawn = -1;
   /** Drawn time in seconds: what the drifting light and the clouds follow. */
@@ -332,8 +353,10 @@ export async function createRenderer(
       pose.tilt,
       { ground: shadowDirty, pieces: pieces.version !== piecesDrawn },
       seconds,
+      shadowAreas,
     );
     shadowDirty = false;
+    if (shadowAreas.length > 0) shadowAreas = [];
     piecesDrawn = pieces.version;
     uniforms.clock.value = seconds;
     // the cloud that shades a point floats between it and the sun
@@ -344,7 +367,7 @@ export async function createRenderer(
       cityMarkerShare: cityView.markerShare,
       cityMarkerHalf: cityView.markerHalf,
     });
-    postfx.update(state.distance, zoom);
+    postfx.update(state.distance, zoom, fullPixels);
     cloudLayer = clouds.update(zoom);
   };
 
@@ -379,10 +402,76 @@ export async function createRenderer(
   });
   let animationSpeed = 1;
 
+  /**
+   * Draws one of everything the board can show, near and from far away,
+   * before the first frame: every material meets the GPU here, behind the
+   * loading indicator, and not in the middle of the game when a piece is
+   * first selected, a city first comes into view or the first shot is fired.
+   * Nothing of it stays on the board.
+   */
+  const warmUp = (): void => {
+    // a hex with trees on it if there is one, so that the forests are drawn too
+    let site = map2hex(Math.floor(mapData.height / 2), Math.floor(mapData.width / 2));
+    for (let hex = 0; hex < hexCount; hex++) {
+      const feature = mapData.feature[hex];
+      if ((feature === Feature.Forest || feature === Feature.Jungle) && !isWaterTerrain(mapData.terrain[hex] as number)) {
+        site = hex;
+        break;
+      }
+    }
+    const { col, row } = indexToOffset(site, mapData.width);
+    const beside = map2hex(row, col + 1 < mapData.width ? col + 1 : col - 1);
+    const below = map2hex(row + 1 < mapData.height ? row + 1 : row - 1, col);
+    const at = hexToWorld({ col, row }, layout);
+    const ground = surfaceHeightAt(surface, at.x, at.z);
+
+    const cityUpdate = cities.setCities([{ hex: site, polity: 0, population: 12, name: '·', walls: true, era: 5, buildings: 9 }]);
+    labels.setCities(cityUpdate?.labels ?? []);
+    showProps(new Map([[beside, 1]]));
+    groundLines.setRoads(new Map([[site, 1], [beside, 2]]));
+    groundLines.setRoutes([{ path: [site, below], polity: 0, sea: false }]);
+    pieces.setCitySites(new Set([site]));
+    pieces.setUnits([{ id: 0, hex: below, polity: 0, character: '兵', unique: false, era: 0, hp: 1 }]);
+    overlays.setHighlights([{ hex: site, color: 0xffffff }]);
+    labels.setMarkers(overlays.setAids({ reachable: [site, beside], path: { hexes: [site, beside], turnEnds: [1] }, attackTarget: beside }));
+    overlays.setSweep([below], 0xffffff, 0.5);
+    effects.spawn({ x: at.x, y: ground + layout.size, z: at.z, vx: 0, vy: 0, vz: 0, life: 10, size: layout.size, endSize: layout.size, color: 0xffffff, opacity: 0.5 });
+    effects.setProjectiles([{ x: at.x, y: ground + layout.size, z: at.z, dx: 1, dy: 0, dz: 0, length: layout.size, thickness: 0.2 * layout.size, color: 0xffffff }]);
+
+    const draw = (zoom: number): void => {
+      applyCamera({ x: at.x, z: at.z, distance: distanceAtZoom(zoom, limits), yaw: 0 }, false);
+      effects.update(0, camera);
+      if (postfx.active) postfx.render();
+      else renderer.render(scene, camera);
+    };
+    // near, twice: the first frame builds the trees around the site; then from far away, where markers take over
+    draw(0.02);
+    draw(0.02);
+    draw(0.5);
+    draw(1);
+
+    cities.setCities([]);
+    labels.setCities([]);
+    showProps(NO_IMPROVEMENTS);
+    groundLines.setRoads(NO_IMPROVEMENTS);
+    groundLines.setRoutes([]);
+    pieces.setCitySites(new Set());
+    pieces.setUnits([]);
+    overlays.setHighlights([]);
+    labels.setMarkers(overlays.setAids(null));
+    overlays.setSweep([], 0xffffff, 0);
+    effects.clear();
+    effects.setProjectiles([]);
+    shadowAreas = [];
+    shadowDirty = true;
+    renderer.info.reset();
+  };
+
   let stats: FrameStats = {
     frames: 0,
     frameMs: 0,
     cpuMs: 0,
+    gpuMs: null,
     drawCalls: 0,
     triangles: 0,
     renderScale,
@@ -400,13 +489,31 @@ export async function createRenderer(
     pieceMarkers: 0,
     pieceStacks: 0,
     cityMarkers: 0,
+    renderObjects: 0,
+    geometries: 0,
+    textures: 0,
+    pipelines: 0,
+    streaming: false,
+    sceneBuilds: { cities: 0, props: 0, lines: 0, meshes: 0 },
   };
+  const sceneBuilds = (): SceneBuilds => ({
+    cities: cities.builds,
+    props: propModels.builds,
+    lines: groundLines.builds,
+    meshes: cities.meshBuilds + props.meshBuilds,
+  });
   const listeners = new Set<(stats: FrameStats) => void>();
   let lastTime: number | null = null;
+  const gpuTimer = createGpuTimer(renderer);
+  /** Time the last frame spent in the frame callback and in `setScene` before it, and the latter as it adds up. */
+  let lastCpuMs = 0;
+  let sceneMs = 0;
+  // the options are not kept: they hold the heightmap samples, which nothing needs once the ground is built
+  const maxFps = options.maxFps;
   let disposed = false;
   let paused = options.paused === true;
   // a little slack, so that a cap at the display's own rate does not drop every other frame
-  const minFrameMs = options.maxFps === undefined ? 0 : 1000 / options.maxFps - 2;
+  const minFrameMs = maxFps === undefined ? 0 : 1000 / maxFps - 2;
   let ownersKey = '';
   let citySites: ReadonlySet<number> = new Set();
   let citySitesKey = '';
@@ -427,10 +534,11 @@ export async function createRenderer(
     const elapsed = lastTime === null ? 0 : start - lastTime;
     lastTime = start;
 
-    // the adaptive scale follows the time between frames. A capped frame
-    // rate says nothing about the load, and building terrain is a passing cost.
-    if (settings.scale === null && options.maxFps === undefined && stats.frames > 2 && terrainBuilds === 0 && treeBuilds === 0) {
-      const next = scaleController.sample(elapsed);
+    // the adaptive scale follows the GPU's time for a frame where it is known and the time between
+    // frames where it is not, also while terrain and trees come in. A frame rate capped by the page
+    // says nothing about the load.
+    if (settings.scale === null && maxFps === undefined && stats.frames > 2) {
+      const next = scaleController.sample(elapsed, { gpuMs: gpuTimer.ms, cpuMs: lastCpuMs });
       if (next !== renderScale) {
         renderScale = next;
         resize();
@@ -445,12 +553,17 @@ export async function createRenderer(
     if (postfx.active) postfx.render();
     else renderer.render(scene, camera);
     const cpu = performance.now() - start;
+    // what held the next frame up on the page's side: this callback, and the scenes set since the last one
+    lastCpuMs = cpu + sceneMs;
+    sceneMs = 0;
+    gpuTimer.frameDone();
     const info = renderer.info.render;
     const first = stats.frames < 2;
     stats = {
       frames: stats.frames + 1,
       frameMs: first ? elapsed : stats.frameMs + (elapsed - stats.frameMs) * STATS_BLEND,
       cpuMs: first ? cpu : stats.cpuMs + (cpu - stats.cpuMs) * STATS_BLEND,
+      gpuMs: gpuTimer.ms,
       drawCalls: info.drawCalls,
       triangles: info.triangles,
       renderScale,
@@ -468,9 +581,14 @@ export async function createRenderer(
       pieceMarkers: pieces.markers.length,
       pieceStacks: pieces.stacks,
       cityMarkers: cityView.markerShare,
+      ...liveCounts(renderer),
+      streaming: terrainBuilds > 0 || treeBuilds > 0,
+      sceneBuilds: sceneBuilds(),
     };
     for (const listener of listeners) listener(stats);
   };
+  // nothing is drawn while rendering is paused from the start: there the first frame warms up as it comes
+  if (!paused) warmUp();
   await renderer.setAnimationLoop(frame);
 
   /** Greatest distance from a hex to a hex of its zone, per hex asked for. */
@@ -490,6 +608,7 @@ export async function createRenderer(
   return {
     backend,
     setScene(next) {
+      const began = performance.now();
       const valid = validHex;
       for (const unit of next.units) {
         if (!valid(unit.hex)) throw new RangeError(`setScene: unit ${unit.id} is on hex ${unit.hex}`);
@@ -508,11 +627,11 @@ export async function createRenderer(
         textures.setCities(citySites);
       }
       pieces.setUnits(next.units);
-      const cityLabels = cities.setCities(next.cities);
-      if (cityLabels !== null) {
-        labels.setCities(cityLabels);
+      const cityUpdate = cities.setCities(next.cities);
+      if (cityUpdate !== null) {
+        labels.setCities(cityUpdate.labels);
         // the pieces have shadow maps of their own, which follow them by themselves
-        shadowDirty = true;
+        shadowAreas.push(...cityUpdate.areas);
       }
 
       // territory is redrawn only when an owner changed
@@ -534,8 +653,7 @@ export async function createRenderer(
       if (improvementKey !== improvementsKey) {
         improvementsKey = improvementKey;
         textures.setImprovements(improvements);
-        showProps(improvements);
-        shadowDirty = true;
+        shadowAreas.push(...showProps(improvements));
       }
       const roads = next.roads ?? NO_IMPROVEMENTS;
       const roadKey = keyOfMap(roads);
@@ -549,6 +667,7 @@ export async function createRenderer(
         routesKey = routeKey;
         groundLines.setRoutes(routes);
       }
+      sceneMs += performance.now() - began;
     },
     pickHex(clientX, clientY) {
       const bounds = canvas.getBoundingClientRect();
@@ -650,8 +769,8 @@ export async function createRenderer(
       };
     },
     getStats() {
-      // an animation can start and end between two frames
-      return stats.animating === animator.playing ? stats : { ...stats, animating: animator.playing };
+      // an animation can start and end between two frames, and so can a scene be set
+      return { ...stats, animating: animator.playing, sceneBuilds: sceneBuilds() };
     },
     setPaused(value) {
       paused = value;
@@ -675,6 +794,7 @@ export async function createRenderer(
       window.removeEventListener('resize', resize);
       listeners.clear();
       controller.dispose();
+      gpuTimer.dispose();
       terrain.dispose();
       vegetation.dispose();
       groundLines.dispose();

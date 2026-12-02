@@ -6,6 +6,6 @@ Output of the map pipeline (`npm run pipeline`, see `tools/pipeline/README.md`),
 |---|---|
 | `map.json` | Grid size, polities, zones, resources, off-map ports, projection, and the names of the files below |
 | `map.<layer>.bin` | One per-hex array each: `terrain`, `hills`, `feature`, `elevation`, `owner`, `zone`, `riverEdges`, `resource` |
-| `map.height.bin` | The heightmap that `map.json` describes: little-endian `Uint16`, row by row from north to south |
+| `map.height.bin` | The heightmap that `map.json` describes, packed: every 16-bit sample as its difference from what its neighbours predict, low bytes then high bytes, compressed with raw DEFLATE (`src/shared/heightCodec.ts`) |
 
 The data are derived from Natural Earth, ETOPO 2022 and the Köppen-Geiger maps of Beck et al. (2018); see `tools/pipeline/DATA.md` for licences and attribution.

@@ -11,6 +11,7 @@ import { BufferAttribute, BufferGeometry, Group, Mesh, MeshStandardNodeMaterial,
 import { hexToWorld } from '../shared/hex.ts';
 import { latitudeTerms, sinLatitudeAt, snowLineMetres } from './climate.ts';
 import { sampleHeight, unitsPerMetre } from './heightField.ts';
+import { releaseMesh } from './release.ts';
 import type { Surface } from './heightField.ts';
 import { cloudShade, mapUv, withFogOfWar } from './shaderLib.ts';
 import type { MapUniforms } from './shaderLib.ts';
@@ -88,6 +89,22 @@ export function createVegetation(surface: Surface, u: MapUniforms): Vegetation {
   material.colorNode = withFogOfWar(lit, texture(u.textures.fog, mapUv(u, xz)).r);
   material.roughnessNode = float(0.86);
   material.metalness = 0;
+
+  // Chunks of trees come and go, and Three.js drops a material's pipelines with the last mesh that
+  // uses them. One triangle without area stays for good, so that the first forest that comes into
+  // view, and the first after none was in view, compiles nothing.
+  const keeperGeometry = new BufferGeometry();
+  keeperGeometry.setAttribute('position', new BufferAttribute(new Float32Array(9), 3));
+  keeperGeometry.setAttribute('normal', new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3));
+  keeperGeometry.setAttribute('color', new BufferAttribute(new Float32Array(9), 3));
+  keeperGeometry.setAttribute('lift', new BufferAttribute(new Float32Array(3), 1));
+  keeperGeometry.setIndex([0, 1, 2]);
+  const keeper = new Mesh(keeperGeometry, material);
+  keeper.name = 'treePipelines';
+  castGroundShadow(keeper);
+  keeper.receiveShadow = true;
+  keeper.frustumCulled = false;
+  object.add(keeper);
 
   // which hexes grow anything, by chunk
   const chunks: Chunk[] = [];
@@ -189,8 +206,8 @@ export function createVegetation(surface: Surface, u: MapUniforms): Vegetation {
 
   const free = (mesh: Mesh | null): void => {
     if (mesh === null) return;
-    object.remove(mesh);
-    mesh.geometry.dispose();
+    // the mesh's own dispose event is what frees the renderer's render objects for it
+    releaseMesh(mesh);
   };
 
   const show = (mesh: Mesh | null, wanted: boolean): boolean => {
@@ -252,6 +269,7 @@ export function createVegetation(surface: Surface, u: MapUniforms): Vegetation {
         free(chunk.detailed);
         free(chunk.coarse);
       }
+      releaseMesh(keeper);
       material.dispose();
     },
   };

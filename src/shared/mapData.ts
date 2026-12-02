@@ -12,6 +12,7 @@
  * only describes.
  */
 
+import { HEIGHTMAP_ENCODING } from './heightCodec.ts';
 import type { HexLayout } from './hex.ts';
 
 /** Version of the serialized format. `parseMapData` rejects any other. */
@@ -135,9 +136,10 @@ export interface WorldRect {
 /**
  * Description of the terrain heightmap, which is finer than the hex grid.
  *
- * The file holds `width * height` unsigned 16-bit integers, little-endian,
- * row by row from north to south and from west to east inside a row. Sample
- * (`i`, `j`) (column, row) sits at
+ * The heightmap is `width * height` unsigned 16-bit samples, row by row
+ * from north to south and from west to east inside a row. The file holds
+ * them in the packed form named by `encoding` (see `heightCodec.ts`).
+ * Sample (`i`, `j`) (column, row) sits at
  *
  *     x = world.minX + i / (width - 1) * (world.maxX - world.minX)
  *     z = world.minZ + j / (height - 1) * (world.maxZ - world.minZ)
@@ -147,6 +149,12 @@ export interface WorldRect {
 export interface MapHeightmap {
   /** File name inside `public/data`. */
   readonly file: string;
+  /**
+   * The form the file holds the samples in: {@link HEIGHTMAP_ENCODING}. A map
+   * file from before the packed form (raw 16-bit samples) has no such entry
+   * and is refused by {@link parseMapData}.
+   */
+  readonly encoding: typeof HEIGHTMAP_ENCODING;
   /** Samples per row. */
   readonly width: number;
   /** Number of rows. */
@@ -384,6 +392,16 @@ export function parseMapData(
     header.projection === undefined
   ) {
     throw new Error('map data: incomplete header');
+  }
+
+  const encoding = (header.heightmap as { encoding?: unknown }).encoding;
+  if (encoding !== HEIGHTMAP_ENCODING) {
+    throw new Error(
+      encoding === undefined
+        ? `map data: this is an old map file, whose heightmap is raw 16-bit samples; the heightmap is now packed as ` +
+            `"${HEIGHTMAP_ENCODING}". Build the map again with \`npm run pipeline\``
+        : `map data: the heightmap is packed as "${String(encoding)}", expected "${HEIGHTMAP_ENCODING}"`,
+    );
   }
 
   const count = width * height;

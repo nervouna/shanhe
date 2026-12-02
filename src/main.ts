@@ -3,7 +3,6 @@
 import type { GameState } from './core/game.ts';
 import { createRenderer } from './render/api.ts';
 import type { CameraState, FrameStats, Renderer } from './render/api.ts';
-import { attachDemoControls, attachFrameReadout, createDemoScene } from './render/demo.ts';
 import { loadMap } from './render/loadMap.ts';
 import { setLanguage, t } from './shared/i18n.ts';
 import type { RenderBackend } from './shared/types.ts';
@@ -57,9 +56,34 @@ const automated = navigator.webdriver;
 const AUTOMATION_FPS = 4;
 const renderOff = query.get('render') === 'off';
 
-/** Loads a map and starts a renderer for it on a canvas of its own, which takes the place of the current one. */
-async function loadBoard(source: 'file' | 'fixture', previous?: Board): Promise<Board> {
-  const loaded = await loadMap(source);
+/**
+ * The loading indicator of `index.html`, which is on screen from the first
+ * paint, in both languages until the page knows which one is the reader's.
+ * It says what is being done and goes when the first frame is drawn.
+ */
+const loading = document.querySelector<HTMLElement>('#loading');
+const showLoading = (key: 'loading.map' | 'loading.relief' | 'loading.board'): void => {
+  const text = loading?.querySelector<HTMLElement>('#loading-text');
+  if (text === null || text === undefined) return;
+  text.textContent = t(key);
+  text.dataset.stage = key;
+};
+const endLoading = (): void => {
+  loading?.remove();
+};
+
+/**
+ * Loads a map and starts a renderer for it on a canvas of its own, which takes the place of the current one.
+ *
+ * @param onStage called as the stages of loading begin.
+ */
+async function loadBoard(
+  source: 'file' | 'fixture',
+  previous?: Board,
+  onStage?: (key: 'loading.map' | 'loading.relief' | 'loading.board') => void,
+): Promise<Board> {
+  const loaded = await loadMap(source, (stage) => onStage?.(stage === 'map' ? 'loading.map' : 'loading.relief'));
+  onStage?.('loading.board');
   previous?.renderer.dispose();
   const old = document.querySelector<HTMLCanvasElement>('#map');
   if (old === null) throw new Error('index.html is missing #map');
@@ -78,14 +102,19 @@ async function loadBoard(source: 'file' | 'fixture', previous?: Board): Promise<
       paused: renderOff,
     },
   );
+  // what the relief is built from, for automated checks: the heightmap file, or the hex elevations without one
+  canvas.dataset.relief = loaded.heightmap === undefined ? 'hexes' : 'heightmap';
   return { map: loaded.map, source: loaded.source, renderer, canvas };
 }
 
 let board: Board;
+// the indicator speaks the reader's language from here on
+setLanguage(loadLanguage());
+showLoading('loading.map');
 try {
-  board = await loadBoard(query.get('map') === 'fixture' ? 'fixture' : 'file');
+  board = await loadBoard(query.get('map') === 'fixture' ? 'fixture' : 'file', undefined, showLoading);
 } catch (error) {
-  setLanguage(loadLanguage());
+  endLoading();
   uiRoot.className = 'fatal';
   uiRoot.textContent = t('error.renderer', { message: error instanceof Error ? error.message : String(error) });
   throw error;
@@ -104,9 +133,20 @@ const app = createApp({
 });
 
 if (query.get('demo') === 'render') {
+  // the demo is a tool: its code is fetched only when it is asked for
+  const { attachDemoControls, attachFrameReadout, createDemoScene } = await import('./render/demo.ts');
   app.hide();
   attachDemoControls(board.renderer, board.map, createDemoScene(board.map));
   attachFrameReadout(board.renderer);
+}
+
+// the indicator goes with the first frame; with rendering off there is none to wait for
+if (renderOff || board.renderer.getStats().frames > 0) endLoading();
+else {
+  const stop = board.renderer.onFrame(() => {
+    stop();
+    endLoading();
+  });
 }
 
 window.__shanhe = {

@@ -3,20 +3,19 @@
  * it. They need no downloaded data.
  */
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createFixtureMap } from '../../src/shared/fixtureMap.ts';
+import { HEIGHTMAP_ENCODING } from '../../src/shared/heightCodec.ts';
 import { hexDistance, hexNeighbor, hexToWorld, indexToOffset } from '../../src/shared/hex.ts';
 import { NO_ZONE, OWNER_SEA, OWNER_UNOWNED, Terrain, isWaterTerrain } from '../../src/shared/mapData.ts';
 import type { MapData } from '../../src/shared/mapData.ts';
 import { GRID_HEIGHT, GRID_WIDTH } from './config.ts';
-import { MAP_DIR, loadMap } from './loadMap.ts';
+import { loadMap } from './loadMap.ts';
 import { createMapping } from './mapping.ts';
 import { POLITIES } from './polities.ts';
-import { RULES, countRivers, reachableInZone, validateMap } from './validate.ts';
+import { RULES, countRivers, reachableInZone, validateHeightmap, validateMap } from './validate.ts';
 
-const { map, heightmapBytes, totalBytes } = loadMap();
+const { map, heightmap, heightmapBytes, totalBytes } = loadMap();
 const mapping = createMapping();
 
 /** The polity id of the hex that shows a place, or a word for what else is there. */
@@ -128,10 +127,26 @@ describe('the committed map', () => {
     });
   });
 
-  it('has a heightmap file of the described size, and stays under 25 MB', () => {
-    expect(heightmapBytes).toBe(map.heightmap.width * map.heightmap.height * 2);
+  it('has a packed heightmap file that holds the samples described, and a download that stays small', () => {
+    expect(map.heightmap.encoding).toBe(HEIGHTMAP_ENCODING);
+    expect(heightmap).toHaveLength(map.heightmap.width * map.heightmap.height);
     expect(map.heightmap.width).toBeLessThanOrEqual(4096);
-    expect(totalBytes).toBeLessThanOrEqual(25 * 1024 * 1024);
+    expect(validateHeightmap(map, heightmap, heightmapBytes, totalBytes)).toEqual([]);
+    // the packed file is about a third of the raw 16-bit samples
+    expect(heightmapBytes).toBeLessThan(heightmap.byteLength * 0.4);
+    expect(totalBytes).toBeLessThanOrEqual(RULES.maxDataBytes);
+  });
+
+  it('checks the heightmap: other samples than the pipeline stores, another form or too many bytes fail', () => {
+    const off = heightmap.slice();
+    // a deep sample off the coarse steps of the sea floor
+    const deep = off.findIndex((value) => map.heightmap.baseMetres + value * map.heightmap.metresPerUnit < -2000);
+    off[deep] = (off[deep] as number) + 1;
+    expect(validateHeightmap(map, off, heightmapBytes, totalBytes).join()).toMatch(/1 heightmap samples are not on the steps/);
+    expect(validateHeightmap(map, heightmap.subarray(1), heightmapBytes, totalBytes).join()).toMatch(/samples, expected/);
+    expect(validateHeightmap(map, heightmap, heightmapBytes, RULES.maxDataBytes + 1).join()).toMatch(/public\/data holds/);
+    const other = { ...map, heightmap: { ...map.heightmap, metresPerUnit: 1 } };
+    expect(validateHeightmap(other, heightmap, heightmapBytes, totalBytes).join()).toMatch(/described as 1 m per unit/);
   });
 
   it('has a heightmap that covers the grid and shows places at their height, through the warp', () => {
@@ -143,14 +158,13 @@ describe('the committed map', () => {
     expect(h.world.maxX).toBeGreaterThanOrEqual(last.x + Math.sqrt(3) / 2 - 1e-9);
     expect(h.world.maxZ).toBeGreaterThanOrEqual(last.z + 1 - 1e-9);
 
-    const heights = new DataView(readFileSync(join(MAP_DIR, h.file)).buffer);
     const metresAt = (lon: number, lat: number): number => {
       const km = mapping.lonLatToMap(lon, lat);
       const x = km.x / map.projection.kmPerWorldUnit;
       const z = km.z / map.projection.kmPerWorldUnit;
       const i = Math.round(((x - h.world.minX) / (h.world.maxX - h.world.minX)) * (h.width - 1));
       const j = Math.round(((z - h.world.minZ) / (h.world.maxZ - h.world.minZ)) * (h.height - 1));
-      return h.baseMetres + heights.getUint16((j * h.width + i) * 2, true) * h.metresPerUnit;
+      return h.baseMetres + (heightmap[j * h.width + i] as number) * h.metresPerUnit;
     };
     expect(metresAt(86.93, 27.99)).toBeGreaterThan(6000); // Everest
     expect(metresAt(90.0, 33.0)).toBeGreaterThan(4500); // Changtang plateau
@@ -164,7 +178,6 @@ describe('the committed map', () => {
 
   it('gives hexes the elevation the heightmap shows at their centre', () => {
     const h = map.heightmap;
-    const heights = new DataView(readFileSync(join(MAP_DIR, h.file)).buffer);
     let compared = 0;
     let close = 0;
     for (let i = 0; i < map.terrain.length; i += 7) {
@@ -172,7 +185,7 @@ describe('the committed map', () => {
       const c = hexToWorld(indexToOffset(i, map.width), map.projection.hexLayout);
       const col = Math.round(((c.x - h.world.minX) / (h.world.maxX - h.world.minX)) * (h.width - 1));
       const row = Math.round(((c.z - h.world.minZ) / (h.world.maxZ - h.world.minZ)) * (h.height - 1));
-      const metres = h.baseMetres + heights.getUint16((row * h.width + col) * 2, true) * h.metresPerUnit;
+      const metres = h.baseMetres + (heightmap[row * h.width + col] as number) * h.metresPerUnit;
       compared++;
       if (Math.abs(metres - map.elevation[i]!) < 250) close++;
     }
