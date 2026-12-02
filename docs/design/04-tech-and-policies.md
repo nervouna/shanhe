@@ -39,7 +39,7 @@ Rules:
 | 骑术 Riding | Horseman |
 | 水利 Irrigation | Irrigation canal, canal (available to every nation) |
 | 弩机 Crossbow | Crossbowman, catapult |
-| 造船 Shipbuilding | Harbour, war junk (斗舰) |
+| 造船 Shipbuilding | Harbour, war junk (斗舰). Ships and the harbour are built in ports: by the sea, or on a river that leads to it |
 
 ### Medieval (中古)
 
@@ -130,10 +130,10 @@ Ancient techs have no prerequisite.
 ### What the non-unit unlocks do
 
 - **Irrigation canal** (Irrigation): an improvement for flat river land (plains, grassland, desert): +3 food.
-- **Canal** (Irrigation): an improvement for flat river land: +1 production, +3 gold. Ships do not sail it yet.
+- **Canal** (Irrigation): an improvement for flat river land: +1 production, +3 gold. Ships sail neither canals nor rivers: a port up a river launches its ships at the river's mouth.
 - **New Crops**: farms may also be built on hills.
 - **Railway**: the roads on the nation's land become railways (see "Roads" in [03-gameplay.md](03-gameplay.md)).
-- **Trade routes and off-map ports** (Currency, Guilds, Banking, Ocean Navigation): each of the first three adds a trade route slot; Currency opens the off-map land ports to the nation's routes and Ocean Navigation the sea exits (see "Trade" in [03-gameplay.md](03-gameplay.md)).
+- **Trade routes and off-map ports** (Currency, Guilds, Banking, Ocean Navigation): each of the first three adds a trade route slot; Currency opens the off-map land ports to the nation's routes (within 40 hexes by land) and Ocean Navigation the sea exits (over the open sea, at any distance; see "Trade" in [03-gameplay.md](03-gameplay.md)).
 - **Endgame project** 天宫工程: three stages built one after the other in the capital, 120 production each: what takes time is the three techs, not the building. The first needs Rocketry, the second Electronics, the third Information Networks. Only the major nations and the player can build it; completing the third stage wins the game.
 
 ## Generic unit roster
@@ -168,7 +168,7 @@ Each building needs the tech named in the tech tree. Cost is in production, upke
 | Temple | Ritual | 40 | 1 | +2 culture |
 | Academy | Writing | 60 | 1 | +3 science |
 | Market | Currency | 60 | 0 | +2 gold, +25% gold |
-| Harbour | Shipbuilding | 60 | 1 | Coastal cities only. +2 gold, +1 food on every worked water hex |
+| Harbour | Shipbuilding | 60 | 1 | Ports and lakeside cities only (see "Ports" in [03-gameplay.md](03-gameplay.md)). +2 gold, +1 food on every worked water hex; the nation's first one adds a trade route |
 | Print shop | Paper | 80 | 1 | +3 culture, +1 science |
 | Workshop | Machinery | 80 | 1 | +2 production, +25% production |
 | University | Printing | 120 | 2 | +3 science, +25% science |

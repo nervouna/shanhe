@@ -10,6 +10,8 @@
 
 Nations are not equal starts: a one-city nation such as 琉球 or 琼崖 is much harder than a large one. This is accepted, and each nation carries a difficulty rating at nation select (see [Difficulty and architecture](#difficulty-and-architecture)).
 
+**Every part of every kit can be used at home.** On the shipped map each clause of a trait, each unique unit, each unique building or improvement and each leader's buff has a place or a situation on its nation's own starting land where it takes effect: ground of the kind it names, a city that can build what it names, a route of the kind it names that one of the nation's own cities can open. A test (`checkKits` in `src/core/kitCheck.ts`, run on the shipped map by `tools/kits.test.ts`) works this out from the kit data and the map for all 50 nations, with no list of exceptions. Where the map did not give a kit its ground, the rule or the clause was changed, not the claim: ports reach up the rivers and the sea exits have no range limit ([03-gameplay.md](03-gameplay.md)), and three traits were reworded to the land their nations have. 晋 has no flat ground under a mountain on this map, so the second half of 表里山河 is the river instead of the mountain; 骆越 has forest but no rainforest, so 十万大山 counts both; 夜郎's highest ground is hills (no hex of Guizhou has the 600 m of relief inside 70 km that the map calls a mountain), so 地无三尺平 improves and feeds on hills as well as on mountains.
+
 Flavour is drawn from geography, produce, crafts and history. The numbers below are the ones the rules use (`src/core/kits.ts` and `src/core/uniques.ts`). They are sized, not balanced: a trait weighs about as much as one strong policy card, a leader buff about a quarter of that. Balancing who wins is a separate piece of work.
 
 ## Default full-AI nations
@@ -25,7 +27,7 @@ In the tables below, "farms" means farms and irrigation canals unless it says ot
 | Nation | Based on | Trait | Unit | Building / improvement | Specialty |
 |---|---|---|---|---|---|
 | 燕 Yan | Beijing, Hebei | 京畿: the capital yields +1 production, gold, science and culture; one extra policy slot | 幽州突骑 Youzhou cavalry | 长城关隘 Great Wall pass | 景泰蓝 cloisonné |
-| 晋 Jin | Shanxi | 表里山河: units defend +15% on hills, and on flat ground next to a mountain | 并州铁骑 Bingzhou heavy cavalry | 票号 draft bank (replaces bank) | 老陈醋 aged vinegar |
+| 晋 Jin | Shanxi | 表里山河: units defend +15% on hills, and on flat ground against a melee across a river | 并州铁骑 Bingzhou heavy cavalry | 票号 draft bank (replaces bank) | 老陈醋 aged vinegar |
 | 齐 Qi | Shandong | 鱼盐之利: +1 gold on every coast hex and on every land hex next to water | 技击士 Jiji infantry | 稷下学宫 Jixia academy | 海盐 sea salt |
 | 中州 Zhongzhou | Henan | 天下之中: +3 gold on each trade route to a city of a nation whose land touches its own | 武卒 Wuzu heavy infantry | 常平仓 ever-normal granary | 牡丹 peony |
 | 秦 Qin | Shaanxi | 耕战: farms give +1 production | 秦弩手 Qin crossbowman | 驰道 imperial highway | 柿饼 dried persimmon |
@@ -40,7 +42,7 @@ In the tables below, "farms" means farms and irrigation canals unless it says ot
 | 蜀 Shu | Sichuan | 天府之国: a city with 2 or more mountain hexes within 2 hexes of its site gains +1 food and +20% city strength | 连弩兵 repeating crossbowman | 都江堰 Dujiangyan weir | 蜀锦 Shu brocade |
 | 巴 Ba | Chongqing | 山城: a city whose site is hilly, or has 2 or more hills or mountains next to it, gains +3 production | 白杆兵 White Pole pikeman | 吊脚楼 diaojiaolou hillside house | 榨菜 pickled mustard |
 | 滇 Dian | Yunnan | 彩云之南: +1 science on every forest and rainforest hex; +1 science per mountain hex in a city's zone, at most 2 per city | 罗苴子 Luojuzi mountain infantry | 茶马古道 tea-horse road | 普洱茶 pu'er tea |
-| 夜郎 Yelang | Guizhou | 地无三尺平: farms and pastures may stand on hills; plain farms and mines may stand on mountains, which are then worked like any hex and give +1 food more | 藤甲兵 rattan-armour infantry | 屯堡 fortified village | 酱酒 sauce-aroma liquor |
+| 夜郎 Yelang | Guizhou | 地无三尺平: farms, pastures and mines may stand on hills and on mountains (an improved mountain is worked like any hex); every improved hill or mountain hex gives +1 food | 藤甲兵 rattan-armour infantry | 屯堡 fortified village | 酱酒 sauce-aroma liquor |
 | 吐蕃 Tubo | Tibet | 世界屋脊: a unit of a polity at war with it loses 10 HP each turn it ends on its plateau land (never below 1 HP) | 吐蕃重骑 Tubo heavy cavalry | 宗堡 dzong fortress | 虫草 cordyceps |
 | 楚 Chu | Hubei | 九省通衢: its units cross rivers at the cost of the ground beyond; its trade routes earn +1 gold per 3 river hexes on their path, at most +4 | 楼船 tower ship | 章华台 Zhanghua terrace | 漆器 lacquerware |
 | 潇湘 Xiaoxiang | Hunan | 湖广熟: rice paddies (farms) give +1 food | 湘军 Xiang army | 书院 shuyuan (private academy) | 辣椒 chili |
@@ -56,7 +58,7 @@ In the tables below, "farms" means farms and irrigation canals unless it says ot
 | 闽 Min | Fujian | 下南洋: each sea trade route brings people, as +2 food in the city it starts from | 福船 Fu ship | 土楼 tulou | 乌龙茶 oolong tea |
 | 东宁 Dongning | Taiwan | 宝岛: +1 food on coast hexes and on forest and rainforest hexes | 铁人军 Iron Men | 糖廍 sugar mill | 樟脑 camphor |
 | 岭南 Lingnan | Guangdong | 一口通商: double income from routes to off-map ports | 广船 Guang ship | 十三行 Thirteen Hongs | 荔枝 lychee |
-| 骆越 Luoyue | Guangxi | 十万大山: units fight +15% in rainforest and on karst (hills) | 狼兵 Wolf soldiers | 灵渠 Lingqu canal | 八角 star anise |
+| 骆越 Luoyue | Guangxi | 十万大山: units fight +15% in forest and rainforest and on karst (hills) | 狼兵 Wolf soldiers | 灵渠 Lingqu canal | 八角 star anise |
 | 琼崖 Qiongya | Hainan | 天涯海角: water hexes give +1 food and +1 gold | 黎峒弓手 Li archer | 骑楼 arcade house | 椰子 coconut |
 | 辽东 Liaodong | Liaoning | 重工基地: from the Industrial era a city with a factory has +25% production | 关宁铁骑 Guanning cavalry | 铁西工坊 Tiexi works | 海参 sea cucumber |
 | 扶余 Fuyu | Jilin | 黑土地: farms on plains give +1 food | 铁甲骑 armoured cavalry | 参场 ginseng farm | 鹿茸 deer antler |
@@ -101,6 +103,7 @@ In the tables below, "farms" means farms and irrigation canals unless it says ot
 - **Karst**: hills.
 - **Rice paddies**: farms and irrigation canals.
 - **Island**: any landmass other than the largest one.
+- **Coastal city**: where a city gains something for being coastal (越's and 满剌加's leaders), a port, as [03-gameplay.md](03-gameplay.md) defines it: a city with the sea within 2 hexes of its site, or on a river or lake that leads to the sea within 12 hexes. Where a ship gains something for attacking a coastal city (占城's warship and its leader), a city whose site is next to the sea: one a ship can lie next to.
 - **Friendly nation**: a nation at favour 15 or more.
 - **Passing through** (琉球, 满剌加): a trade route whose path comes within the stated distance of one of the nation's cities. The share is taken from the route's income before its owner is paid; nothing is taken from a polity it is at war with.
 - A trait that names an improvement counts a pillaged one as absent.
@@ -391,7 +394,7 @@ The kits needed a few rules the game did not have. They apply to everybody.
 - **Attrition.** A unit can lose HP at the end of a turn to the land it stands on (吐蕃). Attrition never kills.
 - **Tolls.** A polity can take a share of other polities' trade routes that pass its cities (琉球, 满剌加).
 - **Production surge.** The turn in which a polity last lost a city is remembered (越).
-- **Mountains.** A mountain hex that carries an improvement is worked by its city (夜郎). Nobody can stand on it.
+- **Mountains.** A mountain hex that carries an improvement is worked by its city (夜郎, on mountains it comes to hold: it starts with none). Nobody can stand on it.
 - **Vision.** A unit sees 2 hexes and a city 3, plus what modifiers add. What a polity does not see is hidden by the fog of war ([03-gameplay.md](03-gameplay.md)).
 - **Islands.** The landmasses of the map are known to the rules: an island is any but the largest.
-- **AI at sea.** A nation with a coast keeps warships: one for every two coastal cities, one more for each enemy warship afloat, two more while its army marches on a city it can only reach by sea, and at most 40% of the units it can pay for (one ship is always allowed beside the garrisons). At war the fleet goes with the embarked army or to the waters of the city the army marches on and fights what it meets; a battered ship sails home. A major nation counts a coastal city within 12 hexes by water of one of its own coastal cities as a neighbour when it looks for a war, once it knows Boats (and across ocean once it knows Compass). It declares such a war only with two warships to carry and escort the army and with twice the strength a war by land would take, and a major nation that starts wars and has nobody else on its own shores keeps two more warships at peace for that (see "Wars" under the AI tiers in [03-gameplay.md](03-gameplay.md)).
+- **AI at sea.** A nation with a port keeps warships: one for every two cities next to the sea (a nation whose only ports lie back from the shore or up a river counts them as one such city, so 楚 keeps a tower ship at the mouth of the Yangtze), one more for each enemy warship afloat, two more while its army marches on a city it can only reach by sea, and at most 40% of the units it can pay for (one ship is always allowed beside the garrisons). At war the fleet goes with the embarked army or to the waters of the city the army marches on and fights what it meets; a battered ship sails home. A major nation counts a coastal city within 12 hexes by water of one of its own coastal cities as a neighbour when it looks for a war, once it knows Boats (and across ocean once it knows Compass). It declares such a war only with two warships to carry and escort the army and with twice the strength a war by land would take, and a major nation that starts wars and has nobody else on its own shores keeps two more warships at peace for that (see "Wars" under the AI tiers in [03-gameplay.md](03-gameplay.md)).

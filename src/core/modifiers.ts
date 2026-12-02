@@ -24,6 +24,7 @@ import {
   unitDef,
 } from './data.ts';
 import type { DifficultyBonus, PolicyDef, PolicyId, UnitDef, Yields } from './data.ts';
+import { Terrain } from '../shared/mapData.ts';
 import { at, atWar, ownerOf, polityOf, warCount } from './context.ts';
 import type { Ctx } from './context.ts';
 import { KIT, kitOfNation } from './kits.ts';
@@ -233,6 +234,10 @@ export function hexMatches(ctx: Ctx, when: HexWhen | undefined, hex: number): bo
   if (when.terrain !== undefined && !when.terrain.includes(map.terrain[hex] as number)) return false;
   if (when.feature !== undefined && !when.feature.includes(map.feature[hex] as number)) return false;
   if (when.hills !== undefined && (map.hills[hex] === 1) !== when.hills) return false;
+  if (when.highGround !== undefined) {
+    const sloping = map.hills[hex] === 1 || map.terrain[hex] === Terrain.Mountain;
+    if (sloping !== when.highGround) return false;
+  }
   if (when.river !== undefined && (map.riverEdges[hex] !== 0) !== when.river) return false;
   if (when.water !== undefined && (topo.water[hex] === 1) !== when.water) return false;
   if (when.plateau !== undefined && ((map.elevation[hex] as number) >= KIT.plateauMetres) !== when.plateau) return false;
@@ -282,7 +287,7 @@ export function cityMatches(ctx: Ctx, when: CityWhen | undefined, city: City): b
   const { topo, map, state } = ctx;
   const owner = polityOf(ctx, city.owner);
   if (when.capital !== undefined && (owner.capital === city.zone) !== when.capital) return false;
-  if (when.coastal !== undefined && (topo.coastal[city.zone] === true) !== when.coastal) return false;
+  if (when.coastal !== undefined && (topo.port[city.zone] === true) !== when.coastal) return false;
   if (when.hillSite !== undefined) {
     const site = at(map.zones, city.zone).siteHex;
     const hilly = map.hills[site] === 1 || at(topo.siteRough, city.zone) >= KIT.hillCityHills;

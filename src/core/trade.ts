@@ -54,9 +54,14 @@ export function routesOf(ctx: Ctx, polity: number): TradeRoute[] {
   return ctx.state.routes.filter((route) => route.owner === polity);
 }
 
-/** Longest land path of a route of `owner`, in hexes. */
+/** Longest land path of a route of `owner` between two cities, in hexes. */
 export function landRange(ctx: Ctx, owner: number): number {
   return Math.floor((TRADE.landRange * (100 + percentOf(ctx, owner, 'routeRange'))) / 100);
+}
+
+/** Longest land path of a route of `owner` to a land port, in hexes. */
+export function portLandRange(ctx: Ctx, owner: number): number {
+  return Math.floor((TRADE.portLandRange * (100 + percentOf(ctx, owner, 'routeRange'))) / 100);
 }
 
 // ------------------------------------------------------------------ paths
@@ -83,9 +88,8 @@ function trace(previous: Map<number, number>, end: number): number[] {
  * `goals`: over land nobody at war with the owner holds, counting a hex
  * without a road as `TRADE.offRoadFactor` hexes, so that it follows roads.
  */
-function landPath(ctx: Ctx, owner: number, start: number, goals: ReadonlySet<number>): number[] | null {
+function landPath(ctx: Ctx, owner: number, start: number, goals: ReadonlySet<number>, range: number): number[] | null {
   const { topo, state } = ctx;
-  const range = landRange(ctx, owner);
   const limit = range * TRADE.offRoadFactor;
   const cost = new Map<number, number>([[start, 0]]);
   const previous = new Map<number, number>([[start, -1]]);
@@ -127,19 +131,34 @@ function sails(ctx: Ctx, owner: number, hex: number): boolean {
   return ctx.map.terrain[hex] === Terrain.Ocean ? level >= 2 : level >= 1;
 }
 
-/** The shortest sea path from the water next to `start` to one of `goals`, over water the owner can sail. */
-function seaPath(ctx: Ctx, owner: number, start: number, goals: ReadonlySet<number>): number[] | null {
+/**
+ * The water a sea route of the city in `zone` leaves from or arrives on: the
+ * water next to its site and, for a port that does not lie by the sea, its
+ * roadstead.
+ */
+function harbourWaters(ctx: Ctx, zone: number): Set<number> {
+  const site = at(ctx.map.zones, zone).siteHex;
+  const waters = around(ctx, site, true);
+  const roadstead = ctx.topo.roadstead[zone] as number;
+  if (roadstead >= 0 && roadstead !== site) waters.add(roadstead);
+  return waters;
+}
+
+/**
+ * The shortest sea path from one of the water hexes `starts` to one of
+ * `goals`, over water the owner can sail and at most `range` hexes long.
+ */
+function seaPath(ctx: Ctx, owner: number, starts: Iterable<number>, goals: ReadonlySet<number>, range: number): number[] | null {
   const { topo } = ctx;
   const previous = new Map<number, number>();
   let frontier: number[] = [];
-  for (let d = 0; d < 6; d++) {
-    const hex = topo.neighbors[start * 6 + d] as number;
-    if (hex >= 0 && sails(ctx, owner, hex) && !previous.has(hex)) {
+  for (const hex of starts) {
+    if (sails(ctx, owner, hex) && !previous.has(hex)) {
       previous.set(hex, -1);
       frontier.push(hex);
     }
   }
-  for (let depth = 1; frontier.length > 0 && depth <= TRADE.seaRange; depth++) {
+  for (let depth = 1; frontier.length > 0 && depth <= range; depth++) {
     const next: number[] = [];
     for (const hex of frontier) {
       if (goals.has(hex)) return trace(previous, hex);
@@ -165,34 +184,132 @@ function around(ctx: Ctx, hex: number, water: boolean): Set<number> {
 }
 
 /**
+ * Where a route to a land port ends: the land hexes next to the port that a
+ * caravan can stand on or, where the port has none (it lies behind
+ * mountains or off-map land), the nearest ones within `TRADE.portApproach`.
+ */
+export function portApproach(ctx: Ctx, port: number): Set<number> {
+  const { topo } = ctx;
+  let ring = new Set<number>([port]);
+  const seen = new Set<number>([port]);
+  for (let distance = 1; distance <= TRADE.portApproach; distance++) {
+    const next = new Set<number>();
+    const open = new Set<number>();
+    for (const hex of ring) {
+      for (let d = 0; d < 6; d++) {
+        const to = topo.neighbors[hex * 6 + d] as number;
+        if (to < 0 || seen.has(to)) continue;
+        seen.add(to);
+        next.add(to);
+        if (topo.enterable[to] === 1 && topo.water[to] !== 1) open.add(to);
+      }
+    }
+    if (open.size > 0) return open;
+    ring = next;
+  }
+  return new Set();
+}
+
+const portCache = new WeakMap<MapData, Int16Array[]>();
+
+/**
+ * Per off-map port, per zone: the length in hexes of the shortest way from
+ * the zone's city to the port that the map allows, or -1 where there is
+ * none: over land to a land port, over water from the city's harbour to a
+ * sea exit. Wars, roads and what the owner can sail are left out, so the
+ * real path of a route is never shorter. It depends on the map alone and is
+ * worked out once.
+ */
+function portLengths(ctx: Ctx): Int16Array[] {
+  const known = portCache.get(ctx.map);
+  if (known !== undefined) return known;
+  const { topo, map } = ctx;
+  const lengths = map.offMapPorts.map((port) => {
+    const sea = port.kind === 'sea';
+    const distance = new Int32Array(topo.count).fill(-1);
+    let frontier = [...(sea ? around(ctx, port.hex, true) : portApproach(ctx, port.hex))];
+    for (const hex of frontier) distance[hex] = 0;
+    for (let depth = 1; frontier.length > 0; depth++) {
+      const next: number[] = [];
+      for (const hex of frontier) {
+        for (let d = 0; d < 6; d++) {
+          const to = topo.neighbors[hex * 6 + d] as number;
+          if (to < 0 || distance[to] !== -1 || topo.enterable[to] !== 1 || (topo.water[to] === 1) !== sea) continue;
+          distance[to] = depth;
+          next.push(to);
+        }
+      }
+      frontier = next;
+    }
+    const perZone = new Int16Array(map.zones.length).fill(-1);
+    map.zones.forEach((zone, z) => {
+      if (!sea) {
+        perZone[z] = Math.min(32767, distance[zone.siteHex] as number);
+        return;
+      }
+      let best = -1;
+      for (const hex of harbourWaters(ctx, z)) {
+        const here = distance[hex] as number;
+        if (here >= 0 && (best < 0 || here < best)) best = here;
+      }
+      perZone[z] = Math.min(32767, best);
+    });
+    return perZone;
+  });
+  portCache.set(ctx.map, lengths);
+  return lengths;
+}
+
+/**
+ * The length in hexes of the shortest way the map allows from the city of
+ * `zone` to the off-map port, or -1 where there is none. A route there is
+ * never shorter; wars and closed seas can make it longer or bar it.
+ */
+export function portDistance(ctx: Ctx, zone: number, port: number): number {
+  return portLengths(ctx)[port]?.[zone] ?? -1;
+}
+
+/**
  * The path of a trade route of `owner` from its city in `from` (a zone) to
  * the target, or null when there is none in range. Between two cities a land
- * path is taken if there is one, a sea path otherwise.
+ * path is taken if there is one, a sea path otherwise. A land port is
+ * reached by land within `portLandRange`; a sea exit by sea, however far,
+ * wherever a sea path leads. A sea path starts on the water by the city or
+ * on the roadstead of its port, and ends likewise.
  */
 export function findRoutePath(ctx: Ctx, owner: number, from: number, to: RouteTarget): RoutePath | null {
   const start = at(ctx.map.zones, from).siteHex;
   if (to.kind === 'port') {
     const port = ctx.map.offMapPorts[to.port];
     if (port === undefined) return null;
-    if (hexesApart(ctx, start, port.hex) > Math.max(landRange(ctx, owner), TRADE.seaRange) + 1) return null;
+    // What the map itself rules out needs no search.
+    const least = portDistance(ctx, from, to.port);
+    if (least < 0) return null;
     if (port.kind === 'land') {
-      const goals = around(ctx, port.hex, false);
+      const range = portLandRange(ctx, owner);
+      if (least > range) return null;
+      const goals = portApproach(ctx, port.hex);
       if (goals.has(start)) return { path: [start], sea: false };
-      const path = landPath(ctx, owner, start, goals);
+      const path = landPath(ctx, owner, start, goals, range);
       return path === null ? null : { path, sea: false };
     }
-    const path = seaPath(ctx, owner, start, around(ctx, port.hex, true));
+    const path = seaPath(ctx, owner, harbourWaters(ctx, from), around(ctx, port.hex, true), Infinity);
     return path === null ? null : { path, sea: true };
   }
   const end = ctx.map.zones[to.zone]?.siteHex;
   if (end === undefined) return null;
   const apart = hexesApart(ctx, start, end);
   if (apart <= landRange(ctx, owner)) {
-    const path = landPath(ctx, owner, start, new Set([end]));
+    const path = landPath(ctx, owner, start, new Set([end]), landRange(ctx, owner));
     if (path !== null) return { path, sea: false };
   }
-  if (apart > TRADE.seaRange + 2) return null;
-  const path = seaPath(ctx, owner, start, around(ctx, end, true));
+  const starts = harbourWaters(ctx, from);
+  const goals = harbourWaters(ctx, to.zone);
+  // The straight distance between the two harbours bounds the path from below.
+  let nearest = Infinity;
+  for (const a of starts) for (const b of goals) nearest = Math.min(nearest, hexesApart(ctx, a, b));
+  if (nearest > TRADE.seaRange) return null;
+  const path = seaPath(ctx, owner, starts, goals, TRADE.seaRange);
   return path === null ? null : { path, sea: true };
 }
 
@@ -216,7 +333,7 @@ export function routeIncome(ctx: Ctx, route: TradeRoute): number {
   if (route.pillagedUntil >= state.turn) return 0;
   const from = state.cities[route.from];
   if (from === undefined || from === null) return 0;
-  let gold = TRADE.baseGold + Math.floor(Math.max(0, route.path.length - 1) / TRADE.hexesPerGold);
+  let gold = TRADE.baseGold + Math.min(TRADE.maxLengthGold, Math.floor(Math.max(0, route.path.length - 1) / TRADE.hexesPerGold));
   if (route.toCity < 0) {
     gold += Math.floor(from.pop / TRADE.popPerGold) + TRADE.portGold;
   } else {

@@ -24,6 +24,8 @@ export interface HexWhen {
   /** `Feature` values. */
   readonly feature?: readonly number[];
   readonly hills?: boolean;
+  /** Sloping ground: the hex is hilly or a mountain. */
+  readonly highGround?: boolean;
   /** The hex has a river edge. */
   readonly river?: boolean;
   /** Ocean, coast or lake. */
@@ -49,7 +51,7 @@ export interface HexWhen {
 /** Conditions on a city. */
 export interface CityWhen {
   readonly capital?: boolean;
-  /** The site is next to coast or ocean. */
+  /** The city is a port (`Topology.port`): by the sea, or on a waterway that leads to it. */
   readonly coastal?: boolean;
   /** The site is hilly, or at least `KIT.hillCityHills` of its neighbours are hills or mountains. */
   readonly hillSite?: boolean;
@@ -94,7 +96,7 @@ export interface FightWhen {
   readonly vsClasses?: readonly UnitClass[];
   /** The other side is a city (true) or a unit (false). */
   readonly vsCity?: boolean;
-  /** The other side is a coastal city. */
+  /** The other side is a city next to the sea (`Topology.coastal`): one a ship can lie off. */
   readonly vsCoastalCity?: boolean;
   /** The attack is ranged (true) or a melee (false). */
   readonly rangedAttack?: boolean;
