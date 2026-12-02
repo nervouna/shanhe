@@ -13,6 +13,12 @@ import { IMPROVEMENT_LOOK, UNIT_CHARACTERS, familyOf, pieceOf, sceneOf, wholeMap
 const map = createFixtureMap();
 
 describe('sceneOf', () => {
+  it('names the player to the renderer, and nobody in an observer game', () => {
+    const played = createGame(map, { seed: 3, player: map.polities.find((polity) => polity.kind === 'nation')!.id });
+    expect(sceneOf(played, 'zh').player).toBe(played.player);
+    expect(sceneOf(createGame(map, { seed: 3 }), 'zh').player).toBeUndefined();
+  });
+
   it('shows every unit and city of a new game, without overrides or fog', () => {
     const state = createGame(map, { seed: 3 });
     const scene = sceneOf(state, 'zh');
