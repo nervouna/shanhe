@@ -1090,9 +1090,8 @@ test('a disabled control says why on the page: unit actions, buy buttons, policy
   expect(seen.hoverOnly).toEqual([]);
   expect(seen.bare).toEqual([]);
   expect(seen.refused['action=fortify,refused=alreadyFortified']).toBe('已处于该状态');
-  // it has moves left: it can be skipped
-  await expect(page.locator('#selection [data-action="skip"]')).toBeEnabled();
-  await expect(page.locator('#selection [data-action="skip"]')).toHaveAttribute('data-refused', '');
+  // fortifying took its moves: it cannot be skipped either, and Skip says so
+  expect(seen.refused['action=skip,refused=noMovesLeft']).toBe('移动力已用尽');
   await page.keyboard.press('Escape');
 
   // every card that cannot be unlocked says whether it waits for culture or for its era
