@@ -299,6 +299,142 @@ describe('createScaleController, with the GPU time known', () => {
   });
 });
 
+describe('createScaleController on a display above 60 Hz', () => {
+  /**
+   * A display that shows a frame whenever it is done (or, with `refreshMs`, at its next refresh): the time
+   * between frames is what a frame costs, a part on the GPU that follows the pixels and a part that does not.
+   */
+  const play = (
+    controller: ScaleController,
+    cost: { readonly gpuFull: number; readonly rest: number },
+    frames: number,
+    options: { readonly timed?: boolean; readonly refreshMs?: number } = {},
+  ): { scales: number[]; intervals: number[] } => {
+    const scales: number[] = [];
+    const intervals: number[] = [];
+    let debt = 0;
+    for (let i = 0; i < frames; i++) {
+      const gpuMs = cost.gpuFull * controller.scale ** 2;
+      let frameMs = gpuMs + cost.rest;
+      if (options.refreshMs !== undefined) {
+        // the frame is shown at the first refresh after it is done
+        const due = frameMs + debt;
+        const shown = Math.ceil(due / options.refreshMs - 1e-9) * options.refreshMs;
+        debt = due - shown;
+        frameMs = shown;
+      }
+      intervals.push(frameMs);
+      scales.push(controller.sample(frameMs, options.timed === false ? { cpuMs: 2 } : { gpuMs, cpuMs: 2 }));
+    }
+    return { scales, intervals };
+  };
+  const mean = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0) / values.length;
+  const TEN_MINUTES = 36_000;
+
+  for (const timed of [true, false]) {
+    const how = timed ? 'with the GPU time known' : 'from the time between frames alone';
+
+    it(`a steady 17.7 ms at full resolution is under 60 fps and costs a step, ${how}`, () => {
+      // as measured in Chrome at the near zoom: 57 fps, no frame a whole refresh late, the GPU within its budget
+      const cost = { gpuFull: 14, rest: 3.7 };
+      const controller = createScaleController({ targetMs: TARGET });
+      const start = play(controller, cost, 240, { timed });
+      expect(start.intervals[0]).toBeCloseTo(17.7, 5);
+      // down within four seconds
+      expect(controller.scale).toBe(0.85);
+      // and there it holds 60 fps and stays: 13.8 ms
+      const later = play(controller, cost, TEN_MINUTES, { timed });
+      expect(mean(later.intervals)).toBeLessThanOrEqual(16.0);
+      expect(new Set(later.scales)).toEqual(new Set([0.85]));
+    });
+
+    it(`a steady 12 ms stays at full resolution, ${how}`, () => {
+      const controller = createScaleController({ targetMs: TARGET });
+      const { scales } = play(controller, { gpuFull: 9, rest: 3 }, TEN_MINUTES, { timed });
+      expect(new Set(scales)).toEqual(new Set([1]));
+    });
+
+    it(`a steady 15.8 ms at the lower scale does not flap up and down, ${how}`, () => {
+      // 17.7 ms at full resolution, 15.8 ms at 0.85: most of a frame does not follow the pixels, and the GPU
+      // alone would have room for full resolution
+      const cost = { gpuFull: 6.85, rest: 10.85 };
+      const controller = createScaleController({ targetMs: TARGET });
+      const { scales, intervals } = play(controller, cost, TEN_MINUTES, { timed });
+      expect(controller.scale).toBe(0.85);
+      expect(intervals.at(-1)).toBeCloseTo(15.8, 1);
+      // one change in ten minutes: the step down, and no try back into 57 fps
+      expect(changes(scales)).toBe(1);
+      expect(scales.indexOf(0.85)).toBeLessThan(240);
+    });
+
+    it(`16.4 ms, just inside the budget, is left alone, ${how}`, () => {
+      const controller = createScaleController({ targetMs: TARGET });
+      const { scales } = play(controller, { gpuFull: 12, rest: 4.4 }, TEN_MINUTES, { timed });
+      expect(new Set(scales)).toEqual(new Set([1]));
+    });
+
+    it(`a display of 120 Hz that shows frames at its refresh: 17.7 ms of work costs a step, ${how}`, () => {
+      // frames come after two refreshes or three, 16.7 or 25 ms, 17.7 ms in the mean; none is 33 ms
+      const cost = { gpuFull: 14, rest: 3.7 };
+      const controller = createScaleController({ targetMs: TARGET });
+      const start = play(controller, cost, 300, { timed, refreshMs: 1000 / 120 });
+      expect(Math.max(...start.intervals)).toBeLessThan(26);
+      expect(controller.scale).toBe(0.85);
+      // 13.8 ms of work at 0.85 is shown every second refresh: 16.7 ms, and it stays
+      const later = play(controller, cost, TEN_MINUTES, { timed, refreshMs: 1000 / 120 });
+      expect(mean(later.intervals)).toBeLessThanOrEqual(TARGET + 0.01);
+      expect(changes(later.scales)).toBeLessThanOrEqual(8);
+      expect(later.scales.filter((scale) => scale === 1).length / later.scales.length).toBeLessThan(0.01);
+    });
+  }
+
+  it('a display of 60 Hz at its refresh is not taken for a slow one', () => {
+    // 16.67 ms is all a 60 Hz display gives: the mean is the target and nothing is lowered
+    const controller = createScaleController({ targetMs: TARGET });
+    const { scales } = play(controller, { gpuFull: 9, rest: 3 }, TEN_MINUTES, { refreshMs: TARGET });
+    expect(new Set(scales)).toEqual(new Set([1]));
+    // nor with a frame dropped now and then
+    const hitchy = createScaleController({ targetMs: TARGET });
+    for (let i = 0; i < TEN_MINUTES; i++) hitchy.sample(i % 40 === 0 ? 2 * TARGET : TARGET, { gpuMs: 9, cpuMs: 2 });
+    expect(hitchy.scale).toBe(1);
+  });
+
+  it('does not believe a GPU time that is many times the time between frames', () => {
+    // a browser that draws without waiting for the display queues frames on the GPU: its clock then shows how
+    // long they wait, a third of a second, while a frame comes every 7 ms. Nothing is lowered for that
+    const controller = createScaleController({ targetMs: TARGET });
+    for (let i = 0; i < 6000; i++) controller.sample(7, { gpuMs: 350, cpuMs: 2 });
+    expect(controller.scale).toBe(1);
+    // and the time between frames still rules: 18 ms a frame costs a step
+    for (let i = 0; i < 300; i++) controller.sample(18, { gpuMs: 350, cpuMs: 2 });
+    expect(controller.scale).toBeLessThan(1);
+  });
+
+  it('counts frames whose callback always runs long: there drawing itself takes the time', () => {
+    // a browser that waits for the GPU inside the draw call: 18 ms in the callback, every frame, 18.5 ms a frame
+    for (const gpuMs of [null, 900]) {
+      const controller = createScaleController({ targetMs: TARGET });
+      for (let i = 0; i < 400; i++) controller.sample(18.5, { gpuMs, cpuMs: 18 });
+      expect(controller.scale).toBeLessThan(1);
+    }
+    // while a callback that runs long now and then, over a short usual one, is the page's own work
+    const streaming = createScaleController({ targetMs: TARGET });
+    for (let i = 0; i < 2000; i++) streaming.sample(i % 4 === 0 ? 30 : 16.7, { cpuMs: i % 4 === 0 ? 18 : 2 });
+    expect(streaming.scale).toBe(1);
+  });
+
+  it('steps back up when the frames get cheap, on the evidence of the time between frames', () => {
+    const controller = createScaleController({ targetMs: TARGET });
+    play(controller, { gpuFull: 14, rest: 3.7 }, 400);
+    expect(controller.scale).toBe(0.85);
+    // the view changes: 6 ms at 0.85, which would be 8 ms at full resolution
+    const { scales, intervals } = play(controller, { gpuFull: 6, rest: 1.7 }, 1200);
+    expect(controller.scale).toBe(1);
+    expect(Math.max(...intervals)).toBeLessThanOrEqual(16.0);
+    for (let i = 1; i < scales.length; i++) expect(scales[i]).toBeGreaterThanOrEqual(scales[i - 1] as number);
+  });
+});
+
 /** Replays recorded traces: every frame is the recorded one for the scale the controller is at. */
 function replay(
   controller: ScaleController,
@@ -428,8 +564,9 @@ describe('createScaleController on recorded traces, WebGL without a GPU clock', 
       expect(probes).toBeLessThanOrEqual(5);
       expect(above).toBeLessThanOrEqual(probes * (SETTLE_FRAMES + SCALE_WINDOW));
       expect(above / scales.length).toBeLessThan(0.02);
-      // it may give a step for a while when hitches come thick, but it does not sink to the floor and stay
-      expect(scales.filter((scale) => scale < rest).length / scales.length).toBeLessThan(0.4);
+      // it may give a step for a while when hitches come thick (up to half the time in animated play, where the
+      // page holds frames up every turn), but it does not sink to the floor and stay
+      expect(scales.filter((scale) => scale < rest).length / scales.length).toBeLessThan(0.5);
       if (rest > 0.6) expect(Math.min(...scales)).toBeGreaterThan(0.5);
     });
   }
