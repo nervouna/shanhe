@@ -5,7 +5,7 @@
  * It never changes a state itself, and it has no DOM.
  */
 
-import { applyAction, createGame, endTurn, NO_POLITY } from '../core/game.ts';
+import { applyAction, createGame, endTurn, NO_POLITY, spectate } from '../core/game.ts';
 import type { Action, ActionResult, GameEvent, GameResult, GameSetup, GameState, RejectReason } from '../core/game.ts';
 import { hexDistance } from '../core/query.ts';
 import type { MapData } from '../shared/mapData.ts';
@@ -97,6 +97,12 @@ export interface Host {
   readonly playing: boolean;
   /** True while turns are being played. */
   readonly busy: boolean;
+  /**
+   * True once the player's polity has been annexed in a game that goes on:
+   * the player has no turn to end any more. They start another game, or
+   * {@link Host.watch} the rest of this one.
+   */
+  readonly fallen: boolean;
   readonly orders: ReadonlyMap<number, MoveOrder>;
   /** The polities whose peace offer the player turned down this turn. */
   readonly declined: ReadonlySet<number>;
@@ -105,6 +111,8 @@ export interface Host {
   resume(state: GameState): void;
   /** Drops the game and goes back to the backdrop. */
   reset(): void;
+  /** Goes on with the game with nobody playing: observer mode for the rest of it. */
+  watch(): void;
   /** Applies one action of the player. A unit that is given an action loses its travel order. */
   act(action: Action): ActionResult;
   /**
@@ -124,9 +132,9 @@ export interface Host {
   declinePeace(polity: number): void;
   /** What is waiting for the player. */
   pending(): PendingItem[];
-  /** Ends the turn. Resolves to false if that was not possible (busy, no game, game over). */
+  /** Ends the turn. Resolves to false if that was not possible (busy, no game, game over, the player's polity annexed). */
   endTurn(): Promise<boolean>;
-  /** Ends up to `turns` turns one after the other; stops at a result. */
+  /** Ends up to `turns` turns one after the other; stops at a result, and when the player's polity is annexed. */
   runTurns(turns: number): Promise<RunReport>;
   subscribe(listener: (change: HostChange) => void): () => void;
 }
@@ -160,6 +168,9 @@ export function createHost(map: MapData, runner: TurnRunner): Host {
     emit({ kind: 'started' });
   };
 
+  /** True if the player's polity is gone: nobody is left to take the player's turn. */
+  const fallen = (): boolean => state.player !== NO_POLITY && state.polities[state.player]?.alive !== true;
+
   const unitOf = (id: number) => state.units.find((unit) => unit.id === id);
 
   /** Moves a unit along this turn's part of its order. */
@@ -190,7 +201,7 @@ export function createHost(map: MapData, runner: TurnRunner): Host {
     skipped.clear();
     declined.clear();
     const events = [...report.events];
-    if (state.result === null) for (const id of [...orders.keys()]) advance(id, events);
+    if (state.result === null && !fallen()) for (const id of [...orders.keys()]) advance(id, events);
     else orders.clear();
     emit({ kind: 'turn', events, burst });
   };
@@ -210,7 +221,7 @@ export function createHost(map: MapData, runner: TurnRunner): Host {
       ms: performance.now() - started,
       longestTurnMs: longest,
     });
-    if (busy || !playing || state.result !== null || turns < 1) return report(0, 0);
+    if (busy || !playing || state.result !== null || fallen() || turns < 1) return report(0, 0);
     const mine = generation;
     let played = 0;
     let longest = 0;
@@ -227,7 +238,7 @@ export function createHost(map: MapData, runner: TurnRunner): Host {
         await runner.run(state, turns, onTurn);
       } else {
         // the player's travelling units move between the turns
-        while (played < turns && mine === generation && state.result === null) {
+        while (played < turns && mine === generation && state.result === null && !fallen()) {
           const before = played;
           await runner.run(state, 1, onTurn);
           if (played === before) break;
@@ -250,6 +261,9 @@ export function createHost(map: MapData, runner: TurnRunner): Host {
     get busy() {
       return busy;
     },
+    get fallen() {
+      return playing && state.result === null && fallen();
+    },
     orders,
     declined,
     start(setup) {
@@ -261,8 +275,11 @@ export function createHost(map: MapData, runner: TurnRunner): Host {
     reset() {
       replace(createGame(map), false);
     },
+    watch() {
+      if (playing) replace(spectate(state), true);
+    },
     act(action) {
-      if (busy || !playing) return { ok: false, reason: 'badAction', state, events: [] };
+      if (busy || !playing || fallen()) return { ok: false, reason: 'badAction', state, events: [] };
       const result = applyAction(state, action);
       if (!result.ok) return result;
       if (action.type === 'slotPolicy') {
@@ -279,7 +296,7 @@ export function createHost(map: MapData, runner: TurnRunner): Host {
       return result;
     },
     order(id, target) {
-      if (busy || !playing) return { ok: false, reason: 'badAction' };
+      if (busy || !playing || fallen()) return { ok: false, reason: 'badAction' };
       const unit = unitOf(id);
       if (unit === undefined) return { ok: false, reason: 'noSuchUnit' };
       if (unit.owner !== state.player) return { ok: false, reason: 'notYourUnit' };
@@ -335,7 +352,7 @@ export function createHost(map: MapData, runner: TurnRunner): Host {
       emit({ kind: 'attention' });
     },
     pending() {
-      return playing && !busy ? pendingItems(state, { orders, skipped, declined, shelved }) : [];
+      return playing && !busy && !fallen() ? pendingItems(state, { orders, skipped, declined, shelved }) : [];
     },
     async endTurn() {
       return (await run(1, false)).turns === 1;

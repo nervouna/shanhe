@@ -1003,6 +1003,7 @@ function manageCities(ctx: Ctx, polity: number, major: boolean, cities: City[], 
   };
   const uncount = (type: string): void => {
     const def = unitDef(type);
+    if (def.id === SETTLER) plans.settlers--;
     if (def.strength > 0 && def.domain === 'sea') plans.navy--;
     if (def.strength <= 0 || def.domain !== 'land') return;
     plans.military--;
@@ -1019,7 +1020,8 @@ function manageCities(ctx: Ctx, polity: number, major: boolean, cities: City[], 
   const byProduction = [...cities].sort((a, b) => b.yields.production - a.yields.production || a.zone - b.zone);
   for (const city of byProduction) {
     manageFocus(polity, city, AMBITION_STYLES[ambition(ctx, polity)].surplusFocus, act);
-    // A finished unit that has nowhere to stand is given up, and so is whatever keeps the capital from the project.
+    // A finished unit that has nowhere to stand is given up, and so is whatever keeps the capital from the project,
+    // and a settler whose site was taken while it was being built: it would have nowhere to go.
     const head = city.queue[0];
     const stuck =
       head !== undefined &&
@@ -1033,7 +1035,12 @@ function manageCities(ctx: Ctx, polity: number, major: boolean, cities: City[], 
       polityOf(ctx, polity).capital === city.zone &&
       pursuesScience(ctx, polity) &&
       checkItem(ctx, city, project) === null;
-    if (stuck || waiting) {
+    const stranded =
+      head !== undefined &&
+      head.kind === 'unit' &&
+      head.unit === SETTLER &&
+      settleTargetNear(ctx, at(ctx.map.zones, city.zone).siteHex, polity) < 0;
+    if (stuck || waiting || stranded) {
       if (head.kind === 'unit') uncount(head.unit);
       act({ type: 'unqueueBuild', polity, city: city.zone, index: 0 });
     }

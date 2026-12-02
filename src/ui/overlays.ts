@@ -6,7 +6,7 @@ import { NO_POLITY, nextPolicyCost } from '../core/game.ts';
 import { slotOpensOn } from '../core/query.ts';
 import { dictionaries, getLanguage, t } from '../shared/i18n.ts';
 import type { TranslationKey } from '../shared/i18n.ts';
-import { standingWith } from './diplomacy.ts';
+import { standingWith, vassalTerms } from './diplomacy.ts';
 import type { Standing } from './diplomacy.ts';
 import { button, controlOr, el, iconOnly, refuse, stat } from './dom.ts';
 import {
@@ -471,11 +471,21 @@ export function victoryOverlay(view: View): HTMLElement {
     ),
   );
   balance.style.marginTop = 'var(--s5)';
+  // a vassal is passed over for every victory: the player is told so here for as long as it lasts, and how it ends
+  const terms = playing ? vassalTerms(state, player) : null;
+  const barred =
+    terms !== null &&
+    el(
+      'div',
+      { class: 'reason', id: 'victory-barred', data: { overlord: terms.overlord } },
+      el('div', { text: terms.cannotWin }),
+      el('div', { text: terms.ends }),
+    );
   return sheet(
     'victory-overlay',
     t('hud.victory'),
     view,
     [el('span', { class: 'stat', id: 'victory-turns', text: counted('victory.turnsLeft', progress.turnsLeft, { turns: progress.turnsLeft }) })],
-    el('div', { class: 'scroll sheet-body' }, table, balance),
+    el('div', { class: 'scroll sheet-body' }, barred, table, balance),
   );
 }

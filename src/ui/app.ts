@@ -9,7 +9,7 @@ import { BUILDINGS, DEFAULT_DIFFICULTY, DIFFICULTY_LEVELS, FOCUSES, IMPROVEMENTS
 import type { DifficultyLevel, Yields } from '../core/data.ts';
 import { NO_POLITY, currentEra, hexOwner, nextPolicyCost } from '../core/game.ts';
 import type { Action, GameEvent, GameState, Unit } from '../core/game.ts';
-import { buyCostOf, hexDistance, offerObstacle } from '../core/query.ts';
+import { buyCostOf, hexDistance, offerObstacle, portOf } from '../core/query.ts';
 import type { HexHighlight, Renderer, SelectionAids } from '../render/scene.ts';
 import { indexToOffset } from '../shared/hex.ts';
 import { getLanguage, setLanguage, t } from '../shared/i18n.ts';
@@ -23,7 +23,8 @@ import { createTradeSection } from './cityTrade.ts';
 import { levelEffect, levelName } from './difficulty.ts';
 import { cardLines, hexCard } from './hexCard.ts';
 import type { HexCard, Knowledge } from './hexCard.ts';
-import { standingWith, vassalRoomText } from './diplomacy.ts';
+import { standingWith, vassalRoomText, vassalTerms, warWarning } from './diplomacy.ts';
+import type { WarWarning } from './diplomacy.ts';
 import { button, controlOr, el, fill, fillWhen, iconButton, iconOnly, refuse, stat } from './dom.ts';
 import { focusMove, trapIndex } from './focus.ts';
 import { createHost } from './host.ts';
@@ -46,6 +47,7 @@ import {
   improvementName,
   itemName,
   polityName,
+  portKindName,
   regionName,
   rejectText,
   saveErrorText,
@@ -80,19 +82,20 @@ import type { BuildOption } from './rules.ts';
 import type { Region } from './names.ts';
 import { MAX_SAVE_BYTES, exportSave, importSave } from './saves.ts';
 import { SCALE_SETTINGS, uiScale } from './scale.ts';
-import { settlerSites } from './settle.ts';
+import { createSettlerCheck, settlerSites } from './settle.ts';
 import type { SettlerSite } from './settle.ts';
 import type { ScaleSetting } from './scale.ts';
 import { ANIMATION_SPEEDS, QUALITY_OPTIONS, VOLUME_STEP, browserStorage, createSettingsStore } from './settings.ts';
 import type { Settings } from './settings.ts';
-import { browserAudio, createSoundEngine, cuesFor, gameSound } from './sound.ts';
+import { browserAudio, createSoundEngine, createUnlockGate, cuesFor, gameSound } from './sound.ts';
 import { inSight, knownState, sightOf, strikeTargets } from './sight.ts';
-import { clearAutosave, readAutosave, readMemory, writeAutosave, writeMemory } from './storage.ts';
+import { clearAutosave, readAutosave, readFall, readMemory, writeAutosave, writeFall, writeMemory } from './storage.ts';
 import { conversionText, counted, gainText, majorRows, perTurnText, turnsText } from './text.ts';
-import type { MapSource } from './storage.ts';
+import type { Fall, MapSource } from './storage.ts';
 import { LONG_PRESS_MS, isTap, tapTarget } from './touchOrder.ts';
 import type { Press } from './touchOrder.ts';
 import { createWorkerRunner } from './turnRunner.ts';
+import { STEP_KEYS, stepTarget } from './unitKeys.ts';
 import { cssColor, signed } from './view.ts';
 import type { View } from './view.ts';
 
@@ -248,6 +251,32 @@ export interface UiSnapshot {
    * settler of the player is selected.
    */
   readonly settleSites: readonly { readonly hex: number; readonly turns: number }[] | null;
+  /**
+   * The choice an eliminated player is given, or null: the game goes on
+   * without their nation, and the end screen asks whether to watch it. `by`
+   * and `turn` say who annexed the nation and when, where that is known.
+   */
+  readonly fallen: { readonly by: number | null; readonly turn: number | null } | null;
+  /**
+   * The question on screen before war is declared, or null: on whom, how many
+   * agreements, deals and trade routes the war would end, how many polities
+   * would join it, and the lines that say so.
+   */
+  readonly confirm: {
+    readonly kind: 'war';
+    readonly target: number;
+    readonly agreements: number;
+    readonly deals: number;
+    readonly routes: number;
+    readonly joins: number;
+    readonly lines: readonly string[];
+  } | null;
+  /**
+   * The autosave: how often the game was stored since the page was loaded,
+   * what the last time cost in milliseconds, and whether a change of the
+   * player's waits to be stored.
+   */
+  readonly autosave: { readonly count: number; readonly lastMs: number; readonly pending: boolean };
 }
 
 export interface App {
@@ -278,6 +307,8 @@ const NOTE_TURNS = 3;
 /** During a run of many turns the page is redrawn this often, in milliseconds. */
 const BURST_REFRESH = 250;
 const YIELD_ORDER: readonly (keyof Yields)[] = ['food', 'production', 'gold', 'science', 'culture'];
+/** The game is stored this many milliseconds after the player's last action: a run of clicks is one save. */
+const SAVE_DELAY = 400;
 
 interface Note {
   readonly id: number;
@@ -398,6 +429,14 @@ export function createApp(options: AppOptions): App {
   let opener: string | null = null;
   let lastBurstRefresh = 0;
   let toastTimer: number | null = null;
+  /** How the player's nation fell, for the screen that says so; null where nobody knows any more. */
+  let fall: Fall | null = null;
+  /** The declaration of war the player is asked to confirm. */
+  let confirming: WarWarning | null = null;
+  let saveTimer: number | null = null;
+  let saves = 0;
+  let saveMs = 0;
+  const settlerHasSite = createSettlerCheck();
 
   // ------------------------------------------------------------ skeleton
 
@@ -423,6 +462,7 @@ export function createApp(options: AppOptions): App {
   const majorsBox = el('div', { id: 'majors', class: 'panel' });
   const notesBox = el('div', { id: 'notifications' });
   const overlayBox = el('div', { id: 'overlay', class: 'overlay' });
+  const confirmBox = el('div', { id: 'confirm', class: 'overlay' });
   const minimapBox = el('div', { id: 'minimap-box', class: 'panel' });
   const selectionBox = el('div', { id: 'selection', class: 'panel' });
   const cityBox = el('aside', { id: 'city-panel', class: 'panel' });
@@ -443,7 +483,7 @@ export function createApp(options: AppOptions): App {
   const game = el(
     'div',
     { id: 'game' },
-    topbar, slots, majorsBox, notesBox, minimapBox, selectionBox, kitBox, cityBox, polityBox, menuBox, actionBox, overlayBox,
+    topbar, slots, majorsBox, notesBox, minimapBox, selectionBox, kitBox, cityBox, polityBox, menuBox, actionBox, overlayBox, confirmBox,
   );
   const toast = el('div', { id: 'toast', class: 'panel' });
   const tooltip = el('div', { id: 'tooltip', class: 'panel' });
@@ -457,6 +497,7 @@ export function createApp(options: AppOptions): App {
   tooltip.hidden = true;
   cardBox.hidden = true;
   overlayBox.hidden = true;
+  confirmBox.hidden = true;
 
   // ------------------------------------------------------------- helpers
 
@@ -504,6 +545,16 @@ export function createApp(options: AppOptions): App {
     // on its way from the next frame on: until it has come to rest, its view is not one to return to
     cameraMoving = true;
   };
+
+  /**
+   * The sound starts after the first gesture, at a moment of rest: making
+   * the audio context inside the gesture held the first click up.
+   */
+  const soundGate = createUnlockGate(
+    sound,
+    () => animating || host.busy || (cameraMoving && !board.renderer.paused),
+    { set: (callback, ms) => window.setTimeout(callback, ms), clear: (id) => window.clearTimeout(id) },
+  );
 
   const flyTo = (hex: number): void => {
     if (hex < 0) return;
@@ -1032,8 +1083,10 @@ export function createApp(options: AppOptions): App {
       const gold = `${Math.floor(polity?.gold ?? 0)} ${signed(summary.net)}`;
       const morale = summary.morale === null ? '—' : String(summary.morale);
       const supply = supplyOf(s, player());
+      const terms = vassalTerms(s, player());
       const signature = [
         player(), getLanguage(), gold, summary.yields.science, summary.yields.culture, morale, kitOpen, supply.value,
+        terms?.overlord ?? '',
       ].join('|');
       fillWhen(topLeft, signature, () => {
         // the nation's name opens its kit; a nation without one (a test map) has nothing to open, and its name is no button
@@ -1062,8 +1115,19 @@ export function createApp(options: AppOptions): App {
         supplied.dataset.used = String(supply.used);
         supplied.dataset.limit = String(supply.limit);
         supplied.dataset.surcharge = String(supply.surcharge);
+        // a vassal is told whose it is next to its name; what that means is in the victory overlay
+        const vassal =
+          terms !== null &&
+          el('span', {
+            class: 'tag status',
+            id: 'stat-vassal',
+            title: `${terms.cannotWin} ${terms.ends}`,
+            text: t('hud.vassalOf', { overlord: polityName(map(), terms.overlord) }),
+            data: { overlord: terms.overlord },
+          });
         return [
           nation,
+          vassal,
           stat('gold', yieldName('gold'), gold, 'stat-gold'),
           supplied,
           stat('science', yieldName('science'), signed(summary.yields.science), 'stat-science'),
@@ -1293,7 +1357,11 @@ export function createApp(options: AppOptions): App {
     const gates = demandAction(state(), unit.id);
     // a vassal takes one of the places the era allows: the button says how many are taken
     if (gates !== null) add('demandVassalage', `${t('action.demandVassalage')} · ${vassalRoomText(state(), me)}`, gates, 'leader');
-    fill(selectionBox, piece, facts, actions);
+    // the six keys that move the piece one hex, laid out like the hexes around it
+    const keyRow = (from: number): HTMLElement =>
+      el('div', { class: 'key-row' }, ...STEP_KEYS.slice(from, from + 2).map((key) => el('kbd', { text: key.label, data: { code: key.code } })));
+    const keys = el('div', { id: 'unit-keys', title: t('unit.keys'), label: t('unit.keys') }, keyRow(0), keyRow(2), keyRow(4));
+    fill(selectionBox, piece, facts, actions, unit.owner === me && keys);
   };
 
   const optionButton = (label: string, option: BuildOption, key: string, onClick: () => void, active = false): HTMLButtonElement => {
@@ -1319,9 +1387,10 @@ export function createApp(options: AppOptions): App {
       refresh();
     };
     /** A build option with the button that buys it outright next to it. */
-    const buyable = (option: BuildOption, key: string, node: HTMLElement): HTMLElement => {
+    const buyable = (option: BuildOption, key: string, node: HTMLElement, own: 'noSettleSite' | null = null): HTMLElement => {
       const action: Action = { type: 'buy', polity: me, city: zone, item: option.item };
-      const refused = check(state(), action);
+      // the interface's own refusal comes first: what cannot be built here is not bought here either
+      const refused = own ?? check(state(), action);
       return el(
         'div',
         { class: 'option-row' },
@@ -1336,6 +1405,12 @@ export function createApp(options: AppOptions): App {
         ),
       );
     };
+    const port = portOf(state(), zone);
+    // a settler with no free site in reach is not offered: the same search that marks the sites for one that exists.
+    // It is asked only where a settler is on the list
+    const stuck =
+      view.units.some((option) => option.item.kind === 'unit' && option.item.unit === SETTLER) &&
+      !settlerHasSite(knownState(state()), zone);
     const strikes = city.buildings.some((id) => BUILDINGS[id].airStrike);
     const strike = strikes ? strikeTargets(state(), zone) : { hexes: [], unseen: false };
     const strikeHexes = strike.hexes;
@@ -1361,6 +1436,8 @@ export function createApp(options: AppOptions): App {
       el('span', { text: t('city.hp', { hp: Math.round(city.hp), max: view.maxHp }) }),
       el('span', { text: `${t('hud.morale')} ${Math.round(city.morale)}` }),
       city.unrest > 0 && el('span', { class: 'status', text: counted('city.unrest', city.unrest, { turns: city.unrest }) }),
+      // what kind of port the city is: by the sea, up a river that leads to it, or on a lake (a harbour, no ships)
+      port.by !== null && el('span', { class: 'tag', id: 'city-port', data: { port: port.by }, text: portKindName(port.by) ?? '' }),
     );
     const yieldsRow = el(
       'div',
@@ -1482,7 +1559,9 @@ export function createApp(options: AppOptions): App {
           const key = `unit:${unit}`;
           const node = optionButton(itemName(map(), option.item, me), option, key, queue(option.item));
           if (beyondSupply(supply, unit)) node.dataset.supply = 'over';
-          return buyable(option, key, node);
+          if (unit !== SETTLER || !stuck) return buyable(option, key, node);
+          node.disabled = true;
+          return buyable(option, key, refuse(node, 'noSettleSite', rejectText('noSettleSite')), 'noSettleSite');
         }),
       ].filter((node) => node !== null)),
       group(t('city.buildings'), 'build-buildings', view.buildings.map((option) => {
@@ -1736,13 +1815,52 @@ export function createApp(options: AppOptions): App {
 
   /** Stores the game, and with it what the player remembers of the board. */
   const save = (): void => {
+    if (saveTimer !== null) window.clearTimeout(saveTimer);
+    saveTimer = null;
+    const before = performance.now();
     writeAutosave(board.source, state());
     if (memory !== null) writeMemory(board.source, state(), memory);
+    saveMs = performance.now() - before;
+    saves++;
+  };
+
+  /** True if there is a game to store: one that is being played and has no result yet. */
+  const storable = (): boolean => host.playing && state().result === null;
+
+  /**
+   * Stores the game shortly after the player's last action, so that a reload
+   * keeps the orders of the turn. A run of actions is stored once.
+   */
+  const queueSave = (): void => {
+    if (!storable()) return;
+    if (saveTimer !== null) window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      saveTimer = null;
+      // while the others move, the end of their turn stores the game
+      if (storable() && !host.busy) save();
+    }, SAVE_DELAY);
+  };
+
+  /** Stores at once what waits to be stored: before the game is left, replaced or the page goes. */
+  const flushSave = (): void => {
+    if (saveTimer === null) return;
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+    if (storable() && !host.busy) save();
+  };
+
+  /** Drops a save that waits: the game it was for is over or gone. */
+  const cancelSave = (): void => {
+    if (saveTimer !== null) window.clearTimeout(saveTimer);
+    saveTimer = null;
   };
 
   const enterGame = (): void => {
     takeCamera();
-    screen = state().result === null ? 'game' : 'end';
+    // a game whose player has been annexed opens on the choice the end screen gives: new game, or keep watching
+    screen = state().result === null && !host.fallen ? 'game' : 'end';
+    fall = host.fallen ? readFall(board.source, state()) : null;
+    confirming = null;
     select(null);
     cityPanel = null;
     polityPanel = null;
@@ -1773,8 +1891,15 @@ export function createApp(options: AppOptions): App {
     scheduleObserver();
   };
 
+  /** The eliminated player goes on watching: observer mode for the rest of the game. */
+  const keepWatching = (): void => {
+    host.watch();
+    enterGame();
+  };
+
   const leaveGame = (): void => {
     takeCamera();
+    flushSave();
     host.reset();
     screen = 'start';
     chosenNation = null;
@@ -1811,6 +1936,7 @@ export function createApp(options: AppOptions): App {
       showToast(saveErrorText(result.error));
       return;
     }
+    flushSave();
     host.resume(result.state);
     enterGame();
   };
@@ -2048,8 +2174,7 @@ export function createApp(options: AppOptions): App {
         el('span', { class: 'seal', text: t('start.seal') }),
         button(t('language.switch'), switchLanguage, { id: 'language' }),
       ),
-      filters,
-      list,
+      // first in the order of the page, so that Tab reaches Continue before the fifty nations; the styles keep it at the foot
       el(
         'footer',
         {},
@@ -2065,6 +2190,8 @@ export function createApp(options: AppOptions): App {
           void startGame({ observe: true });
         }, { id: 'observe' }),
       ),
+      filters,
+      list,
     );
 
     // the kit of the highlighted nation, with the button that starts the game
@@ -2112,15 +2239,24 @@ export function createApp(options: AppOptions): App {
 
   const drawEnd = (): void => {
     const result = state().result;
-    endScreen.hidden = screen !== 'end' || result === null;
-    if (endScreen.hidden || result === null) return;
+    // without a result it is the end of the player's own game: their nation was annexed, and the others play on
+    const fallen = result === null && host.fallen;
+    endScreen.hidden = screen !== 'end' || (result === null && !fallen);
+    endScreen.dataset.fallen = String(Number(fallen));
+    if (endScreen.hidden) return;
     const m = map();
     const me = player();
-    const title = me === NO_POLITY ? t('end.over') : result.winner === me ? t('end.victory') : t('end.defeat');
-    const line = t(result.kind === 'conquest' ? 'end.conquest' : result.kind === 'science' ? 'end.science' : 'end.economic', {
-      name: polityName(m, result.winner),
-      turn: result.turn,
-    });
+    const winner = result?.winner ?? NO_POLITY;
+    const title = me === NO_POLITY ? t('end.over') : winner === me ? t('end.victory') : t('end.defeat');
+    const line =
+      result === null
+        ? fall === null
+          ? t('end.annexedPlain', { name: polityName(m, me) })
+          : t('end.annexed', { name: polityName(m, me), by: polityName(m, fall.by), turn: fall.turn })
+        : t(result.kind === 'conquest' ? 'end.conquest' : result.kind === 'science' ? 'end.science' : 'end.economic', {
+            name: polityName(m, result.winner),
+            turn: result.turn,
+          });
     const table = el(
       'table',
       { id: 'ranking' },
@@ -2143,7 +2279,7 @@ export function createApp(options: AppOptions): App {
         ...ranking(state()).map((row, index) =>
           el(
             'tr',
-            { class: `${row.polity === result.winner ? 'winner' : ''}${row.polity === me ? ' mine' : ''}${row.alive ? '' : ' gone'}`, data: { polity: row.polity } },
+            { class: `${row.polity === winner ? 'winner' : ''}${row.polity === me ? ' mine' : ''}${row.alive ? '' : ' gone'}`, data: { polity: row.polity } },
             el('td', { text: String(index + 1) }),
             el('td', { text: polityName(m, row.polity) }),
             el('td', { text: String(row.capitals) }),
@@ -2159,9 +2295,18 @@ export function createApp(options: AppOptions): App {
         'div',
         { class: 'panel card' },
         el('header', {}, el('h1', { id: 'end-title', text: title })),
-        el('p', { id: 'end-result', data: { kind: result.kind, winner: result.winner }, text: line }),
+        el('p', {
+          id: 'end-result',
+          data: result === null ? { kind: 'annexed', by: fall?.by ?? '', turn: fall?.turn ?? '' } : { kind: result.kind, winner: result.winner },
+          text: line,
+        }),
         el('div', { class: 'scroll' }, table),
-        el('footer', {}, button(t('menu.newGame'), leaveGame, { id: 'new-game', class: 'accent' })),
+        el(
+          'footer',
+          {},
+          fallen && button(t('end.watch'), keepWatching, { id: 'keep-watching' }),
+          button(t('menu.newGame'), leaveGame, { id: 'new-game', class: 'accent' }),
+        ),
       ),
     );
   };
@@ -2196,7 +2341,15 @@ export function createApp(options: AppOptions): App {
 
   /** The layer that holds the focus: a full-screen overlay or the end screen. Null if nothing does. */
   const focusLayer = (): { readonly id: string; readonly box: HTMLElement } | null =>
-    screen === 'end' ? { id: 'end', box: endScreen } : screen === 'game' && overlay !== null ? { id: overlay, box: overlayBox } : null;
+    screen === 'end'
+      ? { id: 'end', box: endScreen }
+      : screen !== 'game'
+        ? null
+        : confirming !== null
+          ? { id: 'confirm', box: confirmBox }
+          : overlay !== null
+            ? { id: overlay, box: overlayBox }
+            : null;
 
   /** The controls of a layer that Tab stops at, in the order of the page. */
   const controlsOf = (box: HTMLElement): HTMLElement[] =>
@@ -2230,18 +2383,20 @@ export function createApp(options: AppOptions): App {
       drawMenu();
       drawAction();
       drawOverlay();
+      drawConfirm();
       drawLenses();
       minimap?.draw(state(), lens, player(), sightOf(state())?.fog ?? null, screen === 'game' ? (sites ?? []).map((site) => site.hex) : []);
     }
     // a layer holds the focus: what lies behind it can be neither reached nor pressed
     const layer = focusLayer();
     for (const node of game.children) {
-      if (node instanceof HTMLElement && node !== overlayBox) node.inert = layer !== null;
+      if (node instanceof HTMLElement) node.inert = layer !== null && node !== layer.box;
     }
     const move = focusMove({ was: heldLayer, now: layer?.id ?? null, keyboard: keyboardNav });
     heldLayer = layer?.id ?? null;
     if (move === 'into' && layer !== null) {
-      controlsOf(layer.box)[0]?.focus({ preventScroll: true });
+      // the layer's first control, or the one it names as the one to begin on
+      (layer.box.querySelector<HTMLElement>('[data-first]') ?? controlsOf(layer.box)[0])?.focus({ preventScroll: true });
     } else if (move === 'back') {
       if (opener !== null) root.querySelector<HTMLElement>(opener)?.focus({ preventScroll: true });
       opener = null;
@@ -2249,6 +2404,52 @@ export function createApp(options: AppOptions): App {
       (root.querySelector<HTMLElement>(focused) ?? firstControl())?.focus({ preventScroll: true });
     }
   }
+
+  /** Asks before war is declared: the war ends agreements, deals and trade routes at once, and the question names them. */
+  const askWar = (target: number): void => {
+    const warning = observing() || host.busy ? null : warWarning(state(), player(), target);
+    // refused by the rules: the action says why, as it would have without the question
+    if (warning === null) act({ type: 'declareWar', polity: player(), target });
+    confirming = warning;
+    refresh();
+  };
+
+  const answerWar = (declare: boolean): void => {
+    const asked = confirming;
+    confirming = null;
+    if (declare && asked !== null) act({ type: 'declareWar', polity: player(), target: asked.target });
+    refresh();
+  };
+
+  const drawConfirm = (): void => {
+    if (screen !== 'game' || observing()) confirming = null;
+    confirmBox.hidden = confirming === null;
+    if (confirming === null) {
+      fillWhen(confirmBox, '', () => []);
+      return;
+    }
+    const asked = confirming;
+    // the same nodes while the question stands: the focus stays on the button it is on. A keyboard player
+    // finds the focus on the button that declares the war, so that Enter means the same with and without it
+    fillWhen(confirmBox, [getLanguage(), asked.target, ...asked.lines].join('|'), () => [
+      el(
+        'div',
+        { class: 'panel card dialog', id: 'war-confirm', data: { target: asked.target } },
+        el('header', {}, el('h1', { id: 'confirm-title', text: t('war.confirm', { name: polityName(map(), asked.target) }) })),
+        asked.lines.length > 0 && el('ul', { class: 'facts-list', id: 'confirm-lines' }, ...asked.lines.map((line) => el('li', { text: line }))),
+        el(
+          'footer',
+          {},
+          button(t('action.cancel'), () => {
+            answerWar(false);
+          }, { id: 'confirm-cancel' }),
+          button(t('polity.declareWar'), () => {
+            answerWar(true);
+          }, { id: 'confirm-yes', class: 'accent', data: { first: 1 } }),
+        ),
+      ),
+    ]);
+  };
 
   const lensBar = el('div', { class: 'segmented', id: 'lenses' });
   const drawLenses = (): void => {
@@ -2284,6 +2485,7 @@ export function createApp(options: AppOptions): App {
       return host.busy;
     },
     act,
+    confirmWar: askWar,
     get declined() {
       return host.declined;
     },
@@ -2325,6 +2527,7 @@ export function createApp(options: AppOptions): App {
     if (striking !== null && cityPanel !== striking.city) striking = null;
     if (cityPanel === null) trade.clear(appView);
     if (polityPanel !== null && s.polities[polityPanel]?.alive !== true) polityPanel = null;
+    if (confirming !== null && s.polities[confirming.target]?.alive !== true) confirming = null;
     // a peace offer has its notification for as long as the main button and the panel ask about it
     const waiting = peaceWaiting(s, host.declined);
     notes = notes.filter((note) => {
@@ -2334,9 +2537,11 @@ export function createApp(options: AppOptions): App {
       if (offer.kind === 'offer') return s.offers.some((entry) => entry.id === offer.id);
       return waiting.includes(offer.from);
     });
-    if (s.result !== null && screen === 'game') {
-      // the end screen stands alone: nothing of the game that is over stays open under it
+    if ((s.result !== null || host.fallen) && screen === 'game') {
+      // the end screen stands alone: nothing of the game that is over stays open under it. It also comes
+      // when the player's nation is annexed: their game is over, though the others play on
       screen = 'end';
+      confirming = null;
       menuOpen = false;
       kitOpen = false;
       overlay = null;
@@ -2346,7 +2551,10 @@ export function createApp(options: AppOptions): App {
       striking = null;
       trade.clear(appView);
       select(null);
-      clearAutosave(board.source);
+      if (s.result !== null) {
+        cancelSave();
+        clearAutosave(board.source);
+      }
     }
   };
 
@@ -2363,18 +2571,27 @@ export function createApp(options: AppOptions): App {
         playToken++;
         animating = false;
         memory = null;
+        cancelSave();
         return;
       case 'action':
         look();
         collect(change.events);
         settle();
         present(before, change.events);
+        // the player's orders are stored as they are given, not only when the others have moved
+        queueSave();
         return;
-      case 'turn':
+      case 'turn': {
         focus = null;
         clearHover();
         look();
         collect(change.events);
+        // who annexed the player's nation and when is told by this event alone: it is kept for the end screen
+        const annexed = change.events.find((event) => event.type === 'polityAnnexed' && event.polity === player());
+        if (annexed !== undefined && annexed.type === 'polityAnnexed') {
+          fall = { by: annexed.by, turn: before?.turn ?? state().turn };
+          writeFall(board.source, state(), fall);
+        }
         settle();
         if (!change.burst && !observing() && screen === 'game') {
           // the player's turn begins; what they researched is done
@@ -2392,6 +2609,7 @@ export function createApp(options: AppOptions): App {
         present(before, change.events, observing() ? followEvents(change.events) : -1);
         refresh();
         return;
+      }
       case 'busy':
         if (!host.busy && host.playing) {
           if (state().result === null) save();
@@ -2399,6 +2617,13 @@ export function createApp(options: AppOptions): App {
         }
         refresh();
         scheduleObserver();
+        if (!host.busy && screen === 'game' && !observing() && focusLayer() === null) {
+          // the turn is the player's again: the focus the disabled main button lost goes back to it
+          const active = document.activeElement;
+          if (active === null || active === document.body || active === mainNode || !root.contains(active)) {
+            mainNode.focus({ preventScroll: true });
+          }
+        }
         if (!host.busy && enterQueued) {
           // the press of Enter that came while the others were moving
           enterQueued = false;
@@ -2552,6 +2777,7 @@ export function createApp(options: AppOptions): App {
     // the camera of the game that ends is not brought back: its renderer may be gone by then
     takeCamera();
     hideCard();
+    flushSave();
     if (wanted !== undefined && wanted !== board.source) {
       if (observerTimer !== null) window.clearTimeout(observerTimer);
       observerTimer = null;
@@ -2596,7 +2822,7 @@ export function createApp(options: AppOptions): App {
     );
   };
 
-  // the first gesture starts the sound; Tab means the player is moving through the controls with the keyboard
+  // the first gesture starts the sound, once the page is at rest; Tab means the player is moving through the controls with the keyboard
   window.addEventListener(
     'keydown',
     (event) => {
@@ -2614,7 +2840,7 @@ export function createApp(options: AppOptions): App {
         }
       }
       hideCard();
-      sound.unlock();
+      soundGate.gesture();
     },
     { capture: true },
   );
@@ -2624,7 +2850,7 @@ export function createApp(options: AppOptions): App {
       if (hidden) return;
       keyboardNav = false;
       hideCard();
-      sound.unlock();
+      soundGate.gesture();
     },
     { capture: true },
   );
@@ -2639,6 +2865,15 @@ export function createApp(options: AppOptions): App {
       // Q and E turn the camera (the renderer's own keys): the observer has taken it
       if (event.code === 'KeyQ' || event.code === 'KeyE') takeCamera();
       if ((event.key === 'Enter' || event.key === ' ') && onControl()) return;
+      if (confirming !== null) {
+        // the question takes the keys: Enter declares the war, Escape does not
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          if (!event.repeat) answerWar(true);
+        } else if (event.key === 'Escape') answerWar(false);
+        else if (event.key === ' ') event.preventDefault();
+        return;
+      }
       if (event.key === 'Enter') {
         // Enter is the main button wherever the mouse left the focus, and only once per press
         event.preventDefault();
@@ -2665,6 +2900,15 @@ export function createApp(options: AppOptions): App {
           polityPanel = null;
         } else select(null);
         refresh();
+      } else if (STEP_KEYS.some((key) => key.code === event.code)) {
+        // six keys for the six neighbours of the selected piece: the same order a right click on that hex gives
+        const unit = unitById(selection);
+        if (event.repeat || observing() || host.busy || overlay !== null || placing !== null || striking !== null) return;
+        if (unit === undefined || unit.owner !== player()) return;
+        const to = stepTarget(map(), unit.hex, event.code, board.renderer.getCamera().yaw);
+        if (to === null) return;
+        event.preventDefault();
+        orderTo(to);
       } else if ((event.key === 't' || event.key === 'T') && !observing()) {
         toggleOverlay('tech');
       } else if ((event.key === 'p' || event.key === 'P') && !observing()) {
@@ -2685,6 +2929,8 @@ export function createApp(options: AppOptions): App {
   window.addEventListener('blur', () => {
     if (!hidden && screen === 'game') board.renderer.setAnimationSpeed(settings.current.animationSpeed);
   });
+  // the page is leaving: what the player did in the last moment is stored now
+  window.addEventListener('pagehide', flushSave);
   window.addEventListener('resize', () => {
     // hidden, the renderer belongs to somebody else (the render demo)
     if (hidden) return;
@@ -2775,6 +3021,20 @@ export function createApp(options: AppOptions): App {
         touchTarget,
         touchOrders,
         settleSites: screen === 'game' ? sites : null,
+        fallen: screen === 'end' && host.fallen ? { by: fall?.by ?? null, turn: fall?.turn ?? null } : null,
+        confirm:
+          screen !== 'game' || confirming === null
+            ? null
+            : {
+                kind: 'war',
+                target: confirming.target,
+                agreements: confirming.agreements,
+                deals: confirming.deals,
+                routes: confirming.routes,
+                joins: confirming.joins,
+                lines: confirming.lines,
+              },
+        autosave: { count: saves, lastMs: saveMs, pending: saveTimer !== null },
       };
     },
     startGame,
@@ -2803,6 +3063,7 @@ export function createApp(options: AppOptions): App {
     hide() {
       hidden = true;
       root.hidden = true;
+      soundGate.cancel();
       sound.dispose();
     },
   };

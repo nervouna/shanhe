@@ -170,7 +170,12 @@ export interface SoundStatus {
 }
 
 export interface SoundEngine {
-  /** Starts the audio. Call it from the handler of a user gesture; later calls do nothing. */
+  /**
+   * Starts the audio: makes the audio context on the first call, which takes
+   * the page a fifth of a second (see {@link createUnlockGate}); a later
+   * call, from the handler of a gesture, starts a context the browser left
+   * suspended.
+   */
   unlock(): void;
   /** Plays a sound `delay` seconds from now. Nothing happens before {@link unlock}. */
   play(sound: SoundId, delay?: number): void;
@@ -344,7 +349,12 @@ export function createSoundEngine(options: SoundOptions): SoundEngine {
 
   return {
     unlock() {
-      if (silent || context !== null || options.createContext === null) return;
+      if (silent || options.createContext === null) return;
+      if (context !== null) {
+        // made outside a gesture, a browser may have left it suspended: a later gesture starts it
+        if (context.state === 'suspended') void context.resume().catch(() => undefined);
+        return;
+      }
       let made: AudioContext;
       try {
         made = options.createContext();
@@ -406,4 +416,61 @@ export function browserAudio(): (() => AudioContext) | null {
   const scope = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
   const Constructor = scope.AudioContext ?? scope.webkitAudioContext;
   return Constructor === undefined ? null : () => new Constructor();
+}
+
+/** Timers as the gate needs them; the page passes `window.setTimeout` and `window.clearTimeout`. */
+export interface GateTimers {
+  set(callback: () => void, ms: number): number;
+  clear(id: number): void;
+}
+
+/** The gate looks this often, in milliseconds, whether the page is at rest. */
+export const UNLOCK_POLL_MS = 120;
+/** It waits no longer than this, in milliseconds: the sound then starts whatever the page is doing. */
+export const UNLOCK_PATIENCE_MS = 3000;
+
+/**
+ * Starts the audio after the player's first gesture, and not inside it.
+ * Making an audio context holds the page up for about a fifth of a second,
+ * which on the first click of a game is a visible hitch: the piece is
+ * selected late, the camera starts late. A browser lets a page that has had
+ * a gesture make its context afterwards, so the gate waits for a moment in
+ * which nothing moves on the page and makes it then.
+ *
+ * @param busy true while something is moving that a pause would show in: an animation, the camera.
+ * @returns `gesture`, to call from the handler of every key press and pointer press; `cancel` drops a start that waits.
+ */
+export function createUnlockGate(
+  engine: Pick<SoundEngine, 'unlock' | 'status'>,
+  busy: () => boolean,
+  timers: GateTimers,
+): { gesture(): void; cancel(): void } {
+  let timer: number | null = null;
+  let waited = 0;
+  const look = (): void => {
+    waited += UNLOCK_POLL_MS;
+    if (busy() && waited < UNLOCK_PATIENCE_MS) {
+      timer = timers.set(look, UNLOCK_POLL_MS);
+      return;
+    }
+    timer = null;
+    engine.unlock();
+  };
+  return {
+    gesture() {
+      if (engine.status.silent) return;
+      if (engine.status.unlocked) {
+        // inside a gesture: a context the browser left suspended starts now
+        engine.unlock();
+        return;
+      }
+      if (timer !== null) return;
+      waited = 0;
+      timer = timers.set(look, UNLOCK_POLL_MS);
+    },
+    cancel() {
+      if (timer !== null) timers.clear(timer);
+      timer = null;
+    },
+  };
 }

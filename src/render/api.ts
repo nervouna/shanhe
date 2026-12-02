@@ -43,7 +43,7 @@ import { createCameraController } from './controls.ts';
 import { createKeyedCache } from './keyed.ts';
 import type { GroundArea } from './keyed.ts';
 import { createEffects } from './effects.ts';
-import { createSurface, mapWorldRect, surfaceHeightAt, unitsPerMetre } from './heightField.ts';
+import { createSurfaceInSteps, mapWorldRect, surfaceHeightAt, unitsPerMetre } from './heightField.ts';
 import { createGpuTimer } from './gpuTimer.ts';
 import { LINE_FLOAT, createGroundLines } from './groundLines.ts';
 import { createHexRaster } from './hexRaster.ts';
@@ -106,6 +106,22 @@ function keyOfMap(map: ReadonlyMap<number, number>): string {
 }
 
 /**
+ * Lets the page take its turn before the work goes on: the loading
+ * indicator is redrawn and input is heard. A message, not a timer: a timer
+ * is slowed down in a tab that is not in front.
+ */
+function breathe(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+}
+
+/**
  * Starts drawing `mapData` on `canvas`. Resolves once the renderer has
  * picked its backend: WebGPU where the browser has it, WebGL 2 otherwise.
  */
@@ -129,7 +145,8 @@ export async function createRenderer(
   renderer.info.autoReset = false;
 
   const layout = mapData.projection.hexLayout;
-  const surface = createSurface(mapData, options.heightmap);
+  // the scene is built in stages with a pause after each: one stage is one task of the page, not all of them together
+  const surface = await createSurfaceInSteps(mapData, options.heightmap, breathe);
   const rect = mapWorldRect(mapData);
   const span = Math.max(rect.maxX - rect.minX, rect.maxZ - rect.minZ);
   const limits = cameraLimits(rect, layout.size);
@@ -137,8 +154,10 @@ export async function createRenderer(
   const scene = new Scene();
   const camera = new PerspectiveCamera(CAMERA_FOV, 1, 0.1, 100);
   const lighting = createLighting(scene, renderer, span, surface.field.maxY - surface.field.minY);
+  await breathe();
 
   const textures = createMapTextures(mapData, createHexRaster(mapData));
+  await breathe();
   const uniforms = createMapUniforms(rect, layout, unitsPerMetre(mapData), textures, latitudeTerms(mapData.projection));
   const terrainMaterial = createTerrainMaterial(uniforms);
   // the table the map stands on, a little below its lowest point
@@ -146,6 +165,7 @@ export async function createRenderer(
   const terrain = createTerrain(surface.field, terrainMaterial, tableY);
   const water = createWater(surface, uniforms, lighting.environment);
   const overlays = createOverlays(surface, uniforms);
+  await breathe();
   const tableGeometry = new PlaneGeometry(span * 40, span * 40).rotateX(-Math.PI / 2);
   const tableMaterial = new MeshStandardNodeMaterial({ color: TABLE_COLOR, roughness: 0.9 });
   const table = new Mesh(tableGeometry, tableMaterial);
@@ -594,6 +614,7 @@ export async function createRenderer(
     for (const listener of listeners) listener(stats);
   };
   // nothing is drawn while rendering is paused from the start: there the first frame warms up as it comes
+  await breathe();
   if (!paused) warmUp();
   await renderer.setAnimationLoop(frame);
 

@@ -15,7 +15,7 @@ import { peaceMakesVassal } from '../core/query.ts';
 import { FogState } from '../render/scene.ts';
 import { t } from '../shared/i18n.ts';
 import { NO_ZONE } from '../shared/mapData.ts';
-import { proposalText } from './diplomacy.ts';
+import { proposalText, vassalTerms } from './diplomacy.ts';
 import { cityName, eraName, itemName, polityName, resourceName, techName, unitName } from './names.ts';
 import { peaceOffers } from './pending.ts';
 import { inSight } from './sight.ts';
@@ -216,7 +216,15 @@ export function noteDrafts(
         }
         break;
       case 'vassalized':
-        if (all || event.vassal === me || event.overlord === me) {
+        if (event.vassal === me) {
+          // the player is told what it means for them: a vassal cannot win, and how the tie ends
+          add(() => {
+            const terms = vassalTerms(now(), me);
+            return terms === null
+              ? t('event.vassalized', { vassal: polityName(m, event.vassal), overlord: polityName(m, event.overlord) })
+              : `${terms.cannotWin} ${terms.ends}`;
+          }, capitalHex(event.overlord));
+        } else if (all || event.overlord === me) {
           add(
             () => t('event.vassalized', { vassal: polityName(m, event.vassal), overlord: polityName(m, event.overlord) }),
             capitalHex(event.vassal),

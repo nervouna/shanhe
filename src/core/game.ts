@@ -349,6 +349,22 @@ export function supplyStatus(state: GameState, polity: number): { limit: number;
   return supplyOf(createCtx(state as MutableGameState), polity);
 }
 
+/**
+ * The same game with nobody playing: what an eliminated player goes on
+ * watching. The polity the player had is left as the rules have it, and the
+ * hexes it had seen are dropped unless it is a major nation, since only the
+ * major nations and the player keep any.
+ */
+export function spectate(state: GameState): GameState {
+  const { player } = state;
+  if (player === NO_POLITY) return state;
+  return {
+    ...state,
+    player: NO_POLITY,
+    explored: state.explored.map((seen, polity) => (polity === player && !state.majors.includes(polity) ? '' : seen)),
+  };
+}
+
 // ------------------------------------------------------------ save and load
 
 /** The game as a JSON string. The map is not included: it is given again to {@link loadGame}. */

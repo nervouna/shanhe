@@ -115,9 +115,9 @@ describe('ports', () => {
       expect(checkItem(ctx, cityIn(ctx, zone), ship), `ship in ${zone}`).toBeNull();
     }
     expect(checkItem(ctx, cityIn(ctx, LAKESIDE), harbour)).toBeNull();
-    expect(checkItem(ctx, cityIn(ctx, LAKESIDE), ship)).toBe('needsCoast');
+    expect(checkItem(ctx, cityIn(ctx, LAKESIDE), ship)).toBe('needsPort');
     expect(checkItem(ctx, cityIn(ctx, INLAND), harbour)).toBe('needsCoast');
-    expect(checkItem(ctx, cityIn(ctx, INLAND), ship)).toBe('needsCoast');
+    expect(checkItem(ctx, cityIn(ctx, INLAND), ship)).toBe('needsPort');
   });
 
   it('count as coastal cities for the rules that ask for one', () => {
