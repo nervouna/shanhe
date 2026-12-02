@@ -21,7 +21,7 @@ import { at, atWar, cityAtHex, createCtx, isEmbarked, relationKey, relationOf } 
 import type { Ctx } from './context.ts';
 import { AIR_STRIKE, CAPITAL_PERCENT, DIPLOMACY, PROJECT, TRADE, conquestTarget, supplySurcharge, unitDef } from './data.ts';
 import type { AgreementKind, PolicyId, TechId, Yields } from './data.ts';
-import { dealPrice, favourStandings, submits } from './diplomacy.ts';
+import { dealPriceFrom, favourStandings, submits } from './diplomacy.ts';
 import { kitOf, roadUpgradeOf } from './modifiers.ts';
 import { isSwap, openPolicies, swapCooldown } from './policies.ts';
 import { balanceIn, ratedIn } from './power.ts';
@@ -283,7 +283,8 @@ export function dealOptions(state: GameState, a: number, b: number): DealOption[
   for (const [seller, buyer] of [[b, a], [a, b]] as const) {
     for (const resource of state.map.resources) {
       if (!ownsResource(ctx, seller, resource.id) || hasResource(ctx, buyer, resource.id)) continue;
-      options.push({ seller, buyer, resource: resource.id, goldPerTurn: dealPrice(resource.id) });
+      // The price the rules ask and pay, with what the seller's kit adds to it.
+      options.push({ seller, buyer, resource: resource.id, goldPerTurn: dealPriceFrom(ctx, seller, resource.id) });
     }
   }
   return options;
