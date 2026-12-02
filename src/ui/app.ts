@@ -24,7 +24,7 @@ import { levelEffect, levelName } from './difficulty.ts';
 import { cardLines, hexCard } from './hexCard.ts';
 import type { HexCard, Knowledge } from './hexCard.ts';
 import { standingWith, vassalRoomText } from './diplomacy.ts';
-import { button, el, fill, fillWhen, iconButton, iconOnly, refuse, stat } from './dom.ts';
+import { button, controlOr, el, fill, fillWhen, iconButton, iconOnly, refuse, stat } from './dom.ts';
 import { focusMove, trapIndex } from './focus.ts';
 import { createHost } from './host.ts';
 import type { Host, HostChange, RunReport } from './host.ts';
@@ -1036,18 +1036,23 @@ export function createApp(options: AppOptions): App {
         player(), getLanguage(), gold, summary.yields.science, summary.yields.culture, morale, kitOpen, supply.value,
       ].join('|');
       fillWhen(topLeft, signature, () => {
-        // the nation's name opens its kit; a nation without one (a test map) has nothing to open
-        const nation = el('button', {
-          class: `swatch${kitOpen ? ' active' : ''}`,
+        // the nation's name opens its kit; a nation without one (a test map) has nothing to open, and its name is no button
+        const kitless = kitViewOf(map(), player()) === null;
+        const kind = controlOr(kitless, `swatch${kitOpen ? ' active' : ''}`);
+        const nation = el(kind.tag, {
+          class: kind.class,
           id: 'player-nation',
           text: polityName(map(), player()),
-          disabled: kitViewOf(map(), player()) === null,
-          pressed: kitOpen,
-          onClick: () => {
-            kitOpen = !kitOpen;
-            menuOpen = false;
-            refresh();
-          },
+          ...(kitless
+            ? {}
+            : {
+                pressed: kitOpen,
+                onClick: () => {
+                  kitOpen = !kitOpen;
+                  menuOpen = false;
+                  refresh();
+                },
+              }),
         });
         nation.style.setProperty('--nation', cssColor(map().polities[player()]?.color ?? 0x888888));
         // the fighting units against what the cities supply, next to the gold the excess is paid from
@@ -1484,20 +1489,23 @@ export function createApp(options: AppOptions): App {
         return buyable(option, key, optionButton(name, option, key, queue(option.item)));
       })),
       // the city projects: no cost, no end and nothing to buy, only what production becomes and how much a turn
-      group(t('city.conversions'), 'build-conversions', view.conversions.map((entry) =>
-        el(
-          'button',
+      group(t('city.conversions'), 'build-conversions', view.conversions.map((entry) => {
+        // the project in the queue is marked as the one in force; it is no button, since a click would add nothing
+        const kind = controlOr(entry.queued, entry.queued ? 'option active' : 'option');
+        return el(
+          kind.tag,
           {
-            class: entry.queued ? 'option active' : 'option',
+            class: kind.class,
             data: { build: `building:${entry.building}`, converts: entry.to, percent: entry.percent, perTurn: entry.perTurn },
-            onClick: queue(entry.item),
-            disabled: host.busy || entry.queued,
+            current: entry.queued,
+            disabled: host.busy,
+            ...(entry.queued ? {} : { onClick: queue(entry.item) }),
           },
           el('span', { class: 'option-name', text: buildingName(entry.building) }),
           el('span', { class: 'option-cost', text: conversionText(entry) }),
           el('span', { class: 'option-turns', text: perTurnText(entry.to, entry.perTurn) }),
-        ),
-      )),
+        );
+      })),
       group(t('city.improvements'), 'build-improvements', view.improvements.map((option) => {
         const gains = IMPROVEMENTS[option.improvement].yields;
         const gain = (['food', 'production', 'gold'] as const)

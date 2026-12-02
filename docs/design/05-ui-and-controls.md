@@ -143,7 +143,17 @@ Battle sounds follow what the board plays: only what is in view sounds, a run of
 
 ## Refused controls
 
-A control the rules refuse is disabled and says why on a line of its own, in the control or in the row it belongs to, so that the reason can be read without a pointer to hover with: the unit's actions, the buy buttons, the air-strike button, a policy card that cannot be unlocked (its era, or the culture), a slot under the cooldown, a trade destination, the controls of a nation's panel, and "accept" on a proposal nothing can come of, in the notification and in the panel. A tooltip never holds the only copy of a reason. The tech tree is the one exception: a tech that cannot be researched yet shows what it waits for by its column (the era) and by the lines to its prerequisites, and keeps the sentence in its tooltip.
+A control that cannot be used now is disabled and says why on a line of its own, in the control or in the row it belongs to, so that the reason can be read without a pointer to hover with. That holds for every disabled control, whoever refuses it:
+
+- **the rules**: the unit's actions, the buy buttons, the air-strike button, a policy card that cannot be unlocked (its era, or the culture), a slot under the cooldown, a trade destination, the controls of a nation's panel, and "accept" on a proposal nothing can come of, in the notification and in the panel;
+- **the interface itself**: Skip on a unit with no moves left. Skipping never reaches the rules (it only takes the unit off the main action button for the turn), and its button says "no movement left" as the unit's other actions do.
+
+A tooltip never holds the only copy of a reason. There are two exceptions, and no third:
+
+- **The tech tree.** A tech that cannot be researched yet shows what it waits for by its column (the era) and by the lines to its prerequisites, and keeps the sentence in its tooltip.
+- **The other polities' turns.** While they move, the controls that would change the game are disabled together, and the main action button says that the others are moving.
+
+What would do nothing if it were pressed, and that nothing refuses, is not a disabled button at all: a policy slot while no card is picked up for it, a card that is in its slot, the city project that is in the queue, a tech that is known, and the name of a nation that has no kit to open. Each is drawn as what it is (the slot with its card, or empty; the card and the project marked as the one in force; the tech as known) and is no control: Tab passes it, and assistive technology reads its content, the card and the project as the current one. A slot becomes a button when a card is picked up and looks for its slot.
 
 ## Bilingual text
 
