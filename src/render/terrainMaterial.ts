@@ -11,6 +11,8 @@
  */
 
 import {
+  Fn,
+  If,
   abs,
   atan,
   attribute,
@@ -21,6 +23,7 @@ import {
   float,
   floor,
   fract,
+  fwidth,
   max,
   min,
   mix,
@@ -32,8 +35,10 @@ import {
   texture,
   vec2,
   vec3,
+  vec4,
 } from 'three/tsl';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
+import type { Node } from 'three/webgpu';
 import { SNOW_LINE_DROP, SNOW_LINE_FROM, SNOW_LINE_TOP } from './climate.ts';
 import { CITY_DEEP, CITY_NORTH, CITY_WIDE, cityDrawnRadius } from './cityLayout.ts';
 import { VOLCANO_CRATER } from './heightField.ts';
@@ -54,6 +59,19 @@ import type { MapUniforms } from './shaderLib.ts';
 /** The built-up ground of a city of middling size, in hex sizes. */
 const TOWN_HALF_WIDTH = cityDrawnRadius(6) * CITY_WIDE;
 const TOWN_HALF_DEPTH = cityDrawnRadius(6) * CITY_DEEP;
+
+/** How far across a neighbourhood of fields is, in hex sizes. */
+const FIELD_NEIGHBOURHOOD = 2.6;
+/** The improvement layer, read smoothly, is above this where a farmed hex is near. */
+const FARM_NEAR = 0.004;
+
+/**
+ * A random value for a cell of a grid: the same for the whole cell, another
+ * for the next one. `salt` keeps the grids that use it apart.
+ */
+function cellRandom(x: Node<'float'>, y: Node<'float'>, salt: number): Node<'float'> {
+  return fract(sin(x.mul(127.1).add(y.mul(311.7)).add(salt * 74.7)).mul(43758.5453));
+}
 
 export function createTerrainMaterial(u: MapUniforms): MeshStandardNodeMaterial {
   const xz = positionWorld.xz;
@@ -128,33 +146,130 @@ export function createTerrainMaterial(u: MapUniforms): MeshStandardNodeMaterial 
   const creeks = float(1).sub(smoothstep(0.012, 0.035, abs(mid.b.sub(0.5)))).mul(lowland).mul(nearby.mul(0.6).add(0.4));
   ground = mix(ground, color(0x2f5f5c), creeks.mul(0.55));
 
-  // farmland: a patchwork of small fields, each with its own crop and its
-  // furrows in its own direction; on slopes the furrows follow the contours
-  // as terraces
-  const fieldGrid = p.mul(2.3).add(vec2(mid.g, mid.b).sub(0.5).mul(0.35));
-  const fieldCell = floor(fieldGrid);
-  const fieldIn = fract(fieldGrid);
-  const fieldSeed = texture(u.textures.noise, fieldCell.add(0.5).div(256)).level(float(0));
-  const fieldAngle = fieldSeed.r.mul(Math.PI);
-  const furrow = sin(dot(p, vec2(cos(fieldAngle), sin(fieldAngle))).mul(75)).mul(0.5).add(0.5);
-  const terrace = sin(metres.mul(0.11)).mul(0.5).add(0.5);
-  const sloped = smoothstep(0.012, 0.05, slope);
-  const rows = mix(float(0.5), mix(furrow, terrace, sloped), nearby);
-  const crop = mix(mix(color(0x86a03c), color(0xb3a455), smoothstep(0.35, 0.65, fieldSeed.g)), color(0x5f8a36), smoothstep(0.6, 0.8, fieldSeed.b));
-  const fieldEdge = min(min(fieldIn.x, fieldIn.y), min(float(1).sub(fieldIn.x), float(1).sub(fieldIn.y)));
-  const balk = float(1).sub(smoothstep(0.03, 0.07, fieldEdge));
-  let farmland = crop.mul(mix(float(0.78), float(1.08), rows));
-  farmland = mix(farmland, color(0x6e6442), balk.mul(0.7).mul(nearby.mul(0.6).add(0.4)));
-  // which fields are tilled is decided field by field, not hex by hex: a field belongs to the farmland
-  // if a point near its middle (off it by the field's own throw, and by the broad warp of the land
-  // cover) lies on a farmed hex. So farmland ends at the edges of fields, in steps that keep to no
-  // hexagon, runs on unbroken from one farmed hex into the next, and a field here and there lies fallow.
-  const fieldMiddle = fieldCell.add(0.5).div(2.3).add(vec2(fieldSeed.r, fieldSeed.a).sub(0.5).mul(0.8)).add(warp.mul(0.4));
-  const tilled = texture(u.textures.improvement, mapUv(u, vec2(fieldMiddle.mul(u.hexSize)))).level(float(0)).r;
-  const fallow = smoothstep(0.1, 0.14, fract(fieldSeed.g.mul(7.3).add(fieldSeed.b.mul(3.1))));
-  const farmed = smoothstep(0.34, 0.46, tilled).mul(fallow).mul(smoothstep(0, 0.05, fieldEdge));
+  // farmland: a patchwork of fields, each with its own crop and its furrows in its own direction; on
+  // slopes the furrows follow the contours as terraces. The fields are laid out by neighbourhood, as
+  // villages lay them out: the land is divided into neighbourhoods a few hexes across (the bricks of
+  // a wall that is turned against the map and bent by the broad noise, so that their borders are
+  // crooked), and each has its own direction, in which its fields run in rows, and its own size of
+  // field; along a row the fields are of different lengths. So no two neighbourhoods line up, nothing
+  // follows the axes of the map or the outline of a hex, and no field is a square among squares.
+  // The random values come from a hash and not from the noise texture, whose neighbouring pixels are alike.
+  //
+  // All of it is worked out only where a farmed hex is near (the improvement layer, read smoothly, is
+  // above nothing there): it is a good part of the cost of a pixel of ground, and most ground is not
+  // farmed. What the branch needs from outside it is handed to the function, and nothing in it
+  // takes a derivative: the size of a pixel is measured outside.
+  //
+  // a pixel in hex sizes: as the fields shrink towards the size of a pixel their edges soften and their
+  // crops blend into one colour, so that the patchwork fades out and is never a grid of pixels
+  const footprint = fwidth(p.x).add(fwidth(p.y)).mul(0.5);
+  type FarmInputs = [
+    at: Node<'vec2'>,
+    pixel: Node<'float'>,
+    close: Node<'float'>,
+    high: Node<'float'>,
+    sloped: Node<'float'>,
+    bend: Node<'vec2'>,
+    broad1: Node<'vec4'>,
+    broad2: Node<'vec4'>,
+    fine1: Node<'vec4'>,
+    fine2: Node<'vec4'>,
+    near: Node<'float'>,
+    hexSize: Node<'float'>,
+    mapRect: Node<'vec4'>,
+  ];
+  // a function of its own in the shader, called once: the colour and the relief of the ground both read what it gives
+  const farmlandAt = Fn(([at, pixel, close, high, sloped, bend, broad1, broad2, fine1, fine2, near, hexSize, mapRect]: FarmInputs) => {
+    // the colour of the field, and in the fourth place how much of the ground is tilled (in 127 steps) with the furrows as its fraction
+    const result = vec4(0).toVar();
+    If(near.greaterThan(FARM_NEAR), () => {
+      const hoodBent = vec2(at.x.mul(0.866).sub(at.y.mul(0.5)), at.x.mul(0.5).add(at.y.mul(0.866)))
+        .div(FIELD_NEIGHBOURHOOD)
+        .add(vec2(broad1.b, broad1.g).sub(0.5).mul(0.9))
+        .add(vec2(broad2.r, broad2.a).sub(0.5).mul(0.7));
+      const hoodAt = vec2(hoodBent.x.add(floor(hoodBent.y).mul(0.5)), hoodBent.y);
+      const hoodCell = floor(hoodAt);
+      const hoodIn = fract(hoodAt);
+      const hoodSeed = cellRandom(hoodCell.x, hoodCell.y, 0);
+      const hoodTurn = hoodSeed.mul(Math.PI);
+      const hoodCos = cos(hoodTurn);
+      const hoodSin = sin(hoodTurn);
+      // rows of fields per hex size: between hamlets with small plots and open country with large ones
+      const fieldsPer = mix(float(1.7), float(3.1), fract(hoodSeed.mul(157.3)));
+      const along = at.x.mul(hoodCos).add(at.y.mul(hoodSin)).mul(fieldsPer);
+      const across = at.y.mul(hoodCos).sub(at.x.mul(hoodSin)).mul(fieldsPer);
+      const fieldRow = floor(across);
+      const rowSeed = cellRandom(fieldRow, floor(hoodSeed.mul(2047)), 1);
+      // a field is as long as it is deep, or up to two and a half times as long
+      const rowStretch = mix(float(0.4), float(1), rowSeed);
+      const rowShift = fract(rowSeed.mul(61.7));
+      const fieldAlong = along.mul(rowStretch).add(rowShift);
+      const fieldCol = floor(fieldAlong);
+      const fieldSeedR = cellRandom(fieldCol, floor(rowSeed.mul(2047)), 2);
+      const fieldSeedG = fract(fieldSeedR.mul(61.7));
+      const fieldSeedB = fract(fieldSeedR.mul(157.3));
+      const fieldSeedA = fract(fieldSeedR.mul(311.9));
+      // how far it is to the edge of the field, in hex sizes: to its ends, to its sides, and to the border of the neighbourhood
+      const alongIn = fract(fieldAlong);
+      const acrossIn = fract(across);
+      const toEnds = min(alongIn, float(1).sub(alongIn)).div(rowStretch);
+      const toSides = min(acrossIn, float(1).sub(acrossIn));
+      const toHood = min(min(hoodIn.x, float(1).sub(hoodIn.x)), min(hoodIn.y, float(1).sub(hoodIn.y))).mul(FIELD_NEIGHBOURHOOD);
+      // ragged: no edge is drawn with a ruler
+      const fieldEdge = min(min(toEnds, toSides).div(fieldsPer), toHood).add(fine2.r.sub(0.5).mul(0.035)).add(fine1.a.sub(0.5).mul(0.03));
+      const fieldDetail = float(1).sub(smoothstep(0.1, 0.5, pixel.mul(fieldsPer)));
+      const fieldAngle = fieldSeedR.mul(Math.PI);
+      const furrow = sin(dot(at, vec2(cos(fieldAngle), sin(fieldAngle))).mul(75)).mul(0.5).add(0.5);
+      const terrace = sin(high.mul(0.11)).mul(0.5).add(0.5);
+      const rows = mix(float(0.5), mix(furrow, terrace, sloped), close);
+      const ownCrop = mix(mix(color(0x86a03c), color(0xb3a455), smoothstep(0.35, 0.65, fieldSeedG)), color(0x5f8a36), smoothstep(0.6, 0.8, fieldSeedB));
+      // the crop of the neighbourhood: what a view from far away sees of its fields together
+      const hoodCrop = mix(color(0x8a9c41), color(0x9da04a), fract(hoodSeed.mul(311.9)));
+      const crop = mix(hoodCrop, ownCrop, fieldDetail.mul(0.75).add(0.25));
+      const balk = float(1).sub(smoothstep(float(0.012), pixel.mul(1.5).add(0.03), fieldEdge)).mul(fieldDetail);
+      const field = mix(crop.mul(mix(float(0.78), float(1.08), rows)), color(0x6e6442), balk.mul(0.7).mul(close.mul(0.6).add(0.4)));
+      // which fields are tilled is decided field by field, not hex by hex: a field belongs to the farmland
+      // if a point near its middle (off it by the field's own throw, and by the broad warp of the land
+      // cover) lies on a farmed hex. So farmland ends at the edges of fields, in steps that keep to no
+      // hexagon, runs on unbroken from one farmed hex into the next, and a field here and there lies fallow.
+      const middleAlong = fieldCol.add(0.5).sub(rowShift).div(rowStretch);
+      const middleAcross = fieldRow.add(0.5);
+      const fieldMiddle = vec2(middleAlong.mul(hoodCos).sub(middleAcross.mul(hoodSin)), middleAlong.mul(hoodSin).add(middleAcross.mul(hoodCos)))
+        .div(fieldsPer)
+        .add(vec2(fieldSeedR, fieldSeedA).sub(0.5).mul(0.6))
+        .add(bend.mul(0.4));
+      const tilled = texture(u.textures.improvement, fieldMiddle.mul(hexSize).sub(mapRect.xy).mul(mapRect.zw)).level(float(0)).r;
+      const fallow = smoothstep(0.1, 0.14, fract(fieldSeedG.mul(7.3).add(fieldSeedB.mul(3.1))));
+      // the farmland ends in a soft, uneven edge
+      const share = smoothstep(0.34, 0.46, tilled).mul(fallow).mul(smoothstep(float(-0.01), pixel.add(0.045), fieldEdge));
+      result.assign(vec4(field, floor(share.mul(127)).add(rows.mul(0.98))));
+    });
+    return result;
+  }).setLayout({
+    name: 'farmlandAt',
+    type: 'vec4',
+    inputs: [
+      { name: 'at', type: 'vec2' },
+      { name: 'pixel', type: 'float' },
+      { name: 'close', type: 'float' },
+      { name: 'high', type: 'float' },
+      { name: 'sloped', type: 'float' },
+      { name: 'bend', type: 'vec2' },
+      { name: 'broad1', type: 'vec4' },
+      { name: 'broad2', type: 'vec4' },
+      { name: 'fine1', type: 'vec4' },
+      { name: 'fine2', type: 'vec4' },
+      { name: 'near', type: 'float' },
+      { name: 'hexSize', type: 'float' },
+      { name: 'mapRect', type: 'vec4' },
+    ],
+  });
+  const farm = farmlandAt(p, footprint, nearby, metres, smoothstep(0.012, 0.05, slope), warp, wide, wider, mid, small, improved.r, u.hexSize, u.mapRect);
+  // the far end of a long field can reach past where the branch is taken: it fades out there
+  const farmed = floor(farm.a).div(127).mul(smoothstep(FARM_NEAR, FARM_NEAR * 8, improved.r));
+  const rows = fract(farm.a).div(0.98);
   // close by the crops carry the picture; from the middle distances they are a quieter patchwork
-  ground = mix(ground, farmland, farmed.mul(mix(float(0.74), float(0.92), nearby)));
+  ground = mix(ground, farm.rgb, farmed.mul(mix(float(0.74), float(0.92), nearby)));
 
   // pasture: cropped grass inside fences, with a herd as pale dots
   const paddock = fract(p.mul(1.15).add(vec2(mid.b, mid.g).sub(0.5).mul(0.2)));

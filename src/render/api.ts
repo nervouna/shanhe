@@ -23,6 +23,7 @@ import { Feature, NO_ZONE, isWaterTerrain } from '../shared/mapData.ts';
 import type { MapData } from '../shared/mapData.ts';
 import type { RenderBackend } from '../shared/types.ts';
 import type { RenderTarget } from 'three/webgpu';
+import { color } from 'three/tsl';
 import { createAnimator } from './animator.ts';
 import {
   CAMERA_FOV,
@@ -167,7 +168,14 @@ export async function createRenderer(
   const overlays = createOverlays(surface, uniforms);
   await breathe();
   const tableGeometry = new PlaneGeometry(span * 40, span * 40).rotateX(-Math.PI / 2);
-  const tableMaterial = new MeshStandardNodeMaterial({ color: TABLE_COLOR, roughness: 0.9 });
+  const tableMaterial = new MeshStandardNodeMaterial({ roughness: 0.9 });
+  // The colour is a node on purpose. Three.js refreshes the uniforms of an object in every frame only if
+  // its material has a node of its own; for a plain material it does so when the material, the object or
+  // the lights change, and the haze of the scene (`scene.fogNode`, whose range follows the camera) is none
+  // of them. The table then kept the haze of the view it was first drawn in: the whole of it from the
+  // warm-up, which draws from close by, so that it stood pale, and another amount after every change of
+  // the quality tier, which draws it anew.
+  tableMaterial.colorNode = color(TABLE_COLOR);
   const table = new Mesh(tableGeometry, tableMaterial);
   table.position.set((rect.minX + rect.maxX) / 2, tableY, (rect.minZ + rect.maxZ) / 2);
   table.receiveShadow = true;
@@ -227,6 +235,8 @@ export async function createRenderer(
   // the owner of every hex as drawn: the map's, the scene's overrides, and what animations changed
   let owners = mapData.owner.slice();
   let language: Language = options.language ?? getLanguage();
+  /** The polity of the player (`RenderScene.player`), or -1: its name is placed first. */
+  let namedFirst = -1;
   const showNames = (): void => {
     labels.setNames(
       placePoliticalNames(mapData.width, mapData.height, owners, layout).flatMap((placement) => {
@@ -241,6 +251,7 @@ export async function createRenderer(
           },
         ];
       }),
+      namedFirst,
     );
   };
   showNames();
@@ -664,12 +675,17 @@ export async function createRenderer(
       // territory is redrawn only when an owner changed
       const overrides = [...next.ownerOverrides].filter(([hex]) => valid(hex));
       const key = overrides.map(([hex, owner]) => `${hex}:${owner}`).join(',');
+      const player = next.player ?? -1;
       if (key !== ownersKey || repaint) {
         ownersKey = key;
+        namedFirst = player;
         owners = mapData.owner.slice();
         for (const [hex, value] of overrides) owners[hex] = value;
         textures.setOwners(owners);
         overlays.setOwners(owners);
+        showNames();
+      } else if (player !== namedFirst) {
+        namedFirst = player;
         showNames();
       }
       if (next.fog !== null || fogged) textures.setFog(next.fog);
@@ -807,6 +823,7 @@ export async function createRenderer(
         cities: [...labels.cityRects].map(([hex, screen]) => ({ hex, screen })),
         names: labels.shownNames,
         hiddenNames: labels.hiddenNames,
+        owner: owners,
       };
     },
     async checkGlyphAtlas() {

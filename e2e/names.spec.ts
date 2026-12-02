@@ -1,38 +1,56 @@
 /**
  * The political map on the real map, read from the renderer's own layout
  * (`getBoardLayout`): no name of a polity lies on a piece, on the count of
- * a stack or on a city marker, and no marker lies on the character of
- * another, at the distances from where the names come up to the farthest
- * zoom, in two window sizes, at the start of a game and late in it.
+ * a stack or on a city marker, none lies over the land of another polity,
+ * and no marker lies on the character of another, at the distances from
+ * where the names come up to the farthest zoom, in three window sizes, at
+ * the start of a game and late in it.
+ *
+ * Where a name may be written is checked on the ground with `checkNameRule`,
+ * from the corners of each name and the owner of every hex as drawn: on its
+ * own territory, or beside it on sea or land nobody owns and at most half
+ * its height away, and never over a hex of another polity.
  *
  * Every check waits for frames drawn after the camera was set, never for
- * time. The page draws at its lowest tier here: the layout does not depend
+ * time, and none assumes how far a game has come by the time it is looked
+ * at. The page draws at its lowest tier here: the layout does not depend
  * on the tier, and software rendering of a large window is slow.
  */
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { checkNameRule } from '../src/render/nameRule.ts';
+import type { WrittenName } from '../src/render/nameRule.ts';
 
 const WINDOWS = [
   { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
   { width: 1584, height: 1241 },
 ] as const;
 const DISTANCES = [150, 200, 300, 420] as const;
+/** The turn the late views are taken on. */
+const LATE_TURN = 101;
 
 /** A camera target: a hex to look at, or a point of the ground. */
 type Target = { readonly hex: number } | { readonly x: number; readonly z: number };
 
 interface ViewReport {
   readonly politicalMap: boolean;
-  readonly names: number;
+  /** Names written on their own territory, and beside it. */
+  readonly inside: number;
+  readonly beside: number;
   readonly hiddenNames: number;
   readonly markers: number;
   readonly cities: number;
   readonly hiddenMarkers: number;
   /** Names that come within a pixel of covering a piece, a stack or a city marker, or each other. */
   readonly covered: string[];
+  /** Names that break the rule of where a name may be written. */
+  readonly misplaced: string[];
   /** Pairs of markers of which one reaches the character of the other. */
   readonly crowded: string[];
+  /** Polities whose name is written. */
+  readonly named: number[];
 }
 
 async function open(page: Page): Promise<void> {
@@ -54,19 +72,21 @@ async function look(page: Page, target: Target, distance: number): Promise<ViewR
     },
     [target, distance] as const,
   );
+  // the first frame after the camera has come to rest may still leave names for the next one: three frames settle it
   await page.waitForFunction(
     ([drawn, far]) => {
       const render = window.__shanhe?.render;
-      return render !== undefined && render.stats.frames >= drawn + 2 && Math.abs(render.camera.distance - far) < 2;
+      return render !== undefined && render.stats.frames >= drawn + 3 && Math.abs(render.camera.distance - far) < 2;
     },
     [frames, distance] as const,
     { timeout: 120_000 },
   );
-  return page.evaluate(() => {
+  const read = await page.evaluate(() => {
     const shanhe = window.__shanhe;
     if (shanhe === undefined) throw new Error('window.__shanhe is not set');
     const layout = shanhe.render.renderer.getBoardLayout();
-    const polities = shanhe.state.map.polities;
+    const { map } = shanhe.state;
+    const polities = map.polities;
     type Point = { readonly x: number; readonly y: number };
     type Rect = { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
     const cornersOf = (rect: Rect): Point[] => [
@@ -125,7 +145,13 @@ async function look(page: Page, target: Target, distance: number): Promise<ViewR
     });
     return {
       politicalMap: shanhe.render.stats.politicalMap,
-      names: layout.names.length,
+      names: layout.names.map((name) => ({ polity: name.polity, ground: name.ground, tall: name.tall, where: name.where })),
+      // the ground the names are written on, as drawn
+      owner: Array.from(layout.owner),
+      width: map.width,
+      height: map.height,
+      hexLayout: map.projection.hexLayout,
+      politiesZh: polities.map((polity) => polity.nameZh),
       hiddenNames: layout.hiddenNames.length,
       markers: layout.markers.length,
       cities: layout.cities.length,
@@ -134,9 +160,24 @@ async function look(page: Page, target: Target, distance: number): Promise<ViewR
       crowded,
     };
   });
+  const names: WrittenName[] = read.names;
+  const rule = checkNameRule(names, read.owner, read.width, read.height, read.hexLayout, (polity) => read.politiesZh[polity] ?? String(polity));
+  return {
+    politicalMap: read.politicalMap,
+    inside: rule.inside,
+    beside: rule.beside,
+    hiddenNames: read.hiddenNames,
+    markers: read.markers,
+    cities: read.cities,
+    hiddenMarkers: read.hiddenMarkers,
+    covered: read.covered,
+    misplaced: rule.violations,
+    crowded: read.crowded,
+    named: names.map((name) => name.polity),
+  };
 }
 
-/** Checks every distance in both windows, and returns the names written per view. */
+/** Checks every distance in every window, and returns the names written per view. */
 async function checkViews(page: Page, state: string, targets: readonly Target[]): Promise<number[]> {
   const written: number[] = [];
   for (const size of WINDOWS) {
@@ -148,40 +189,48 @@ async function checkViews(page: Page, state: string, targets: readonly Target[])
         const where = `${state}, ${size.width}x${size.height}, distance ${distance}, target ${JSON.stringify(target)}`;
         expect(report.politicalMap, where).toBe(true);
         expect(report.covered, where).toEqual([]);
+        expect(report.misplaced, where).toEqual([]);
         expect(report.crowded, where).toEqual([]);
         expect(report.cities, where).toBeGreaterThan(0);
-        written.push(report.names);
-        console.log(`${where}: ${report.names} names, ${report.hiddenNames} without a place, ${report.markers} markers, ${report.hiddenMarkers} pieces not drawn`);
+        written.push(report.inside + report.beside);
+        console.log(
+          `${where}: ${report.inside} names on their own land, ${report.beside} beside it, ${report.hiddenNames} not written, ${report.markers} markers, ${report.hiddenMarkers} pieces not drawn`,
+        );
       }
     }
   }
   return written;
 }
 
-test('no name of a polity covers a piece, a stack or a city marker, and no marker the character of another', async ({ page }) => {
-  test.setTimeout(900_000);
+test('no name of a polity covers a piece, a stack or a city marker, or lies on the land of another polity, and no marker covers the character of another', async ({ page }) => {
+  test.setTimeout(1_500_000);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await open(page);
 
   // an observer's game: every piece on the board is drawn
   await page.evaluate(() => window.__shanhe?.startGame({ observe: true, seed: 12 }));
-  // the observer's clock is stopped, so that the game stays where it is: on a slow machine it has played a turn or two by then
+  // The observer's clock is stopped, so that the game stays where it is. How many turns it has played by
+  // then depends on the machine: the views are checked on whatever turn that is, once the turn under way is done.
   await page.click('#main-action');
   expect(await page.evaluate(() => window.__shanhe?.ui.observer?.paused)).toBe(true);
+  await page.waitForFunction(() => window.__shanhe?.ui.busy === false, undefined, { timeout: 120_000 });
   const opening = (await page.evaluate(() => window.__shanhe?.state.turn)) ?? 0;
   expect(opening).toBeGreaterThanOrEqual(1);
-  expect(opening).toBeLessThan(10);
-  const observerTargets: Target[] = [{ hex: 10337 }, { hex: 14000 }];
+  // the same views as the review took: the middle of the map, and the two the earlier checks looked at
+  const observerTargets: Target[] = [{ x: 20, z: 10 }, { hex: 10337 }, { hex: 14000 }];
   const first = await checkViews(page, `observer seed 12, turn ${opening}`, observerTargets);
   // the names are written, not hidden wholesale: most polities in view have theirs while there is room
   expect(Math.max(...first)).toBeGreaterThanOrEqual(30);
   expect(Math.min(...first)).toBeGreaterThan(0);
+  // the clock is still stopped: the views were all of one turn
+  expect(await page.evaluate(() => window.__shanhe?.state.turn)).toBe(opening);
 
-  const report = await page.evaluate((turns) => window.__shanhe?.runTurns(turns), 101 - opening);
-  expect(report?.turns).toBe(101 - opening);
-  expect(await page.evaluate(() => window.__shanhe?.state.turn)).toBe(101);
-  const late = await checkViews(page, 'observer seed 12, turn 101', observerTargets);
+  const turns = Math.max(0, LATE_TURN - opening);
+  if (turns > 0) expect((await page.evaluate((count) => window.__shanhe?.runTurns(count), turns))?.turns).toBe(turns);
+  const lateTurn = (await page.evaluate(() => window.__shanhe?.state.turn)) ?? 0;
+  expect(lateTurn).toBeGreaterThanOrEqual(LATE_TURN);
+  const late = await checkViews(page, `observer seed 12, turn ${lateTurn}`, observerTargets);
   expect(Math.max(...late)).toBeGreaterThanOrEqual(15);
 
   // a player's game: the reproduction of the review, the player's own garrison under the name of its nation
@@ -190,16 +239,13 @@ test('no name of a polity covers a piece, a stack or a city marker, and no marke
   expect(await page.evaluate(() => window.__shanhe?.state.turn)).toBe(9);
   const qin = await checkViews(page, 'Qin seed 5, turn 9', [{ x: 8.54, z: 1.15 }]);
   expect(Math.max(...qin)).toBeGreaterThanOrEqual(30);
-  // Qin's own name is written in the view of the review, clear of its garrison
+  // Qin's own name is written in the view of the review, on its own land and clear of its garrison
   await page.setViewportSize(WINDOWS[0]);
-  await look(page, { x: 8.54, z: 1.15 }, 200);
-  const own = await page.evaluate(() => {
-    const shanhe = window.__shanhe;
-    if (shanhe === undefined) throw new Error('window.__shanhe is not set');
-    const layout = shanhe.render.renderer.getBoardLayout();
-    return { named: layout.names.some((name) => name.polity === shanhe.state.player), markers: layout.markers.length };
-  });
+  await page.waitForFunction((wanted) => document.querySelector('#map')?.clientWidth === wanted, WINDOWS[0].width);
+  const own = await look(page, { x: 8.54, z: 1.15 }, 200);
+  const player = (await page.evaluate(() => window.__shanhe?.state.player)) ?? -1;
   expect(own.markers).toBeGreaterThan(0);
-  expect(own.named).toBe(true);
+  expect(own.named).toContain(player);
+  expect(own.misplaced).toEqual([]);
   expect(errors).toEqual([]);
 });

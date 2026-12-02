@@ -1,9 +1,11 @@
 /**
  * Where the name of a polity is written in a view, so that it never covers
- * a piece, a stack's count or a city: on the best strip of its territory
- * while that is free, else on another strip of the territory, smaller if it
- * has to be, else beside a territory too small to hold it, and not at all
- * where no place is free. Pure geometry on screen, no Three.js.
+ * a piece, a stack's count or a city, and never lies on the land of another
+ * polity: on the best strip of its territory while that is free, else on
+ * another strip of the territory, smaller if it has to be, else beside a
+ * territory too small to hold it, on sea or land nobody owns and touching
+ * it, and not at all where no such place is free. Pure geometry on screen
+ * and on the ground, no Three.js.
  */
 
 import type { ProjectPoint, ScreenRect } from './labelLayout.ts';
@@ -134,8 +136,8 @@ export function createRectIndex(cell = 64): RectIndex {
   };
 }
 
-/** Where a name was put: on its territory's best strip, on another strip of the territory, or beside the territory. */
-export type NameWhere = 'home' | 'inside' | 'beside';
+/** Where a name was put: on its own territory (its middle on one of its hexes), or beside it. */
+export type NameWhere = 'inside' | 'beside';
 
 /** A name as it is written in a view. */
 export interface NameSite {
@@ -151,6 +153,14 @@ export interface NameSite {
   readonly tall: number;
   readonly quad: NameQuad;
   readonly where: NameWhere;
+}
+
+/** The four corners of a written name on the ground, in the order of its corners on screen. */
+export function groundCorners(site: NameSite): { x: number; z: number }[] {
+  return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([a, b]) => ({
+    x: site.x + (site.dx * a * site.wide) / 2 + (site.dz * b * site.tall) / 2,
+    z: site.z + (site.dz * a * site.wide) / 2 - (site.dx * b * site.tall) / 2,
+  }));
 }
 
 export interface NameView {
@@ -214,23 +224,50 @@ export interface NameSizes {
 const SHRINK = 0.82;
 /** A territory of at most this many hexes may have its name beside it. */
 export const BESIDE_MAX_HEXES = 40;
-/** Free ground between a territory and a name beside it, in CSS pixels: close by, and a little farther out. */
-const BESIDE_GAPS = [3, 14] as const;
-/** Where a name goes beside its territory, in the order tried: below, right, left, above, then the corners. */
+/** A name beside its territory is at most this share of its own height away from it. */
+export const BESIDE_REACH = 0.5;
+/**
+ * How far such a name keeps from the land of every other polity, as a share
+ * of its height: as far as it may be from its own, so that it is nearer to
+ * its own land than to anyone else's; where no such place is free, a
+ * clear gap at least.
+ */
+export const BESIDE_CLEAR = [0.5, 0.2] as const;
+/** The gap a name beside its territory is given to the hex it stands by, as a share of its height. */
+const BESIDE_GAP = 0.12;
+/** Where a name goes beside a hex of the shore, in the order tried: below, right, left, above, then the corners. */
 const BESIDE_PLACES = [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const;
+/** The tilts tried, against level on screen, for a name that found no room on any strip: level first. */
+/**
+ * Where around a hex such a name is tried, in hex sizes from its middle: the
+ * middle, then towards the middles of its sides to the east, south-east and
+ * south-west (the other three are those of its neighbours), a little short
+ * of them so that the middle of the name stays on the hex itself. The
+ * outline of a territory is jagged: half a hex often decides whether a name fits.
+ */
+const ANCHOR_OFFSETS = [[0, 0], [0.78, 0], [0.39, 0.675], [-0.39, 0.675]] as const;
+const TILTS = [0, (25 * Math.PI) / 180, (-25 * Math.PI) / 180, (50 * Math.PI) / 180, (-50 * Math.PI) / 180] as const;
 
 /**
  * Finds the place of a polity's name in a view.
  *
- * The order of the places tried: the best strip at its full size; the
- * other strips of the territory at that size; then, a step smaller each
- * time, the best strip and the others again, down to the floor (at the
- * least sizes the name may reach over the border of a small territory);
- * then, for a territory too small to hold its name (or of few hexes), level
- * places below, right of, left of and above the territory and at its
- * corners, on the sea or on land nobody owns before a neighbour's land.
- * `null` where all of them are blocked, or the territory is behind the
- * camera.
+ * Wherever a name is written, no part of its rectangle lies over a hex of
+ * another polity ({@link NamePlacement.clear}, on the outlines of the
+ * hexes). The places tried, in order:
+ *
+ * 1. on its own territory, the middle of the name on one of its hexes: the
+ *    best strip at its full size; the other strips at that size; then, a
+ *    step smaller each time, the best strip and the others again, down to
+ *    the floor (at the least sizes a name may reach over the edge of its
+ *    territory, onto sea or land nobody owns); then, at the least sizes,
+ *    around hexes all over the territory, level on screen and tilted;
+ * 2. beside a territory too small to hold its name (or of few hexes): level,
+ *    by a hex of its shore, on sea or land nobody owns, at most half its
+ *    height from the territory, and as far from every other polity where
+ *    that can be had, else with a clear gap to it ({@link BESIDE_CLEAR}).
+ *
+ * `null` where none of them is free, or the territory is behind the camera:
+ * the name is not written in this view.
  *
  * @param aspect width of the written name divided by its height.
  */
@@ -241,12 +278,24 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
   if (centre === null) return null;
   const pixel = perPixel * centre.depth;
 
-  const written = (x: number, y: number, z: number, dx: number, dz: number, wide: number, tall: number, where: NameWhere): NameSite | null => {
+  const written = (
+    x: number,
+    y: number,
+    z: number,
+    dx: number,
+    dz: number,
+    wide: number,
+    tall: number,
+    where: NameWhere,
+    keepOff: number = BESIDE_CLEAR[1],
+  ): NameSite | null => {
     // the middle first: most places that are taken are taken there
     if (view.occupied !== undefined) {
       const middle = project(x, y, z);
       if (middle === null || view.occupied(middle.x, middle.y)) return null;
     }
+    // on its own land, or off it
+    if (placement.own(x, z) !== (where === 'inside')) return null;
     const corners: ScreenPoint[] = [];
     for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
       const corner = project(x + (dx * a * wide) / 2 + (dz * b * tall) / 2, y, z + (dz * a * wide) / 2 - (dx * b * tall) / 2);
@@ -255,6 +304,14 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
     }
     const quad = { corners, rect: rectAround(corners) };
     if (view.blocked(quad)) return null;
+    // never over the land of another polity; beside its own, touching it and nearer to it than to any other
+    if (where === 'inside') {
+      if (!placement.clear(x, z, dx, dz, wide, tall)) return null;
+    } else {
+      const reach = tall * BESIDE_REACH;
+      if (!placement.clear(x, z, dx, dz, wide, tall, tall * keepOff)) return null;
+      if (!(placement.gap(x, z, dx, dz, wide, tall, reach) < reach * 0.98)) return null;
+    }
     view.memory?.set(placement.polity, { x, z, dx, dz, tall, pixel, aspect, where });
     return { x, y, z, dx, dz, wide, tall, quad, where };
   };
@@ -268,13 +325,13 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
     }
     return written(x, y, z, dx, dz, wide, tall, where);
   };
-  const onStrip = (strip: NameStrip, tall: number, where: NameWhere): NameSite | null => {
+  const onStrip = (strip: NameStrip, tall: number): NameSite | null => {
     let y = stripHeights.get(strip);
     if (y === undefined) {
       y = view.groundY(strip.x, strip.z);
       stripHeights.set(strip, y);
     }
-    return siteAt(strip.x, y, strip.z, strip.angle, tall * aspect, tall, where);
+    return siteAt(strip.x, y, strip.z, strip.angle, tall * aspect, tall, 'inside');
   };
 
   // as large as the territory allows, within what is readable
@@ -287,7 +344,7 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
   const nowhere: RememberedName = { x: placement.x, z: placement.z, dx: 1, dz: 0, tall: 0, pixel, aspect, where: 'none' };
   view.memory?.set(placement.polity, nowhere);
   for (let tall = ideal; ; tall = Math.max(tall * SHRINK, floor)) {
-    const home = onStrip(placement, tall, 'home');
+    const home = onStrip(placement, tall);
     if (home !== null) return home;
     if (tall === ideal && sameZoom && before.where === 'none' && view.hurry === true) {
       view.skipped?.();
@@ -299,47 +356,57 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
       if (kept !== null) return kept;
     }
     strips ??= placement.alternates();
-    // at the least sizes a name may reach over the border of a small territory, as it does on the best strip
+    // at the least sizes a name may reach over the edge of a small territory, as it does on the best strip
     const spill = tall <= sizes.min * pixel * 1.001;
     for (const strip of strips) {
       if (!spill && fitName(strip, aspect).height < tall * 0.999) continue;
-      const site = onStrip(strip, tall, 'inside');
+      const site = onStrip(strip, tall);
       if (site !== null) return site;
     }
     if (tall <= floor) break;
   }
 
+  // what follows is the long search: while the camera is on its way, a name that had no place is not looked for
+  if (before !== undefined && before.where === 'none' && view.hurry === true) {
+    view.skipped?.();
+    return null;
+  }
+  const heights = [Math.min(ideal, sizes.min * pixel)];
+  if (floor < (heights[0] as number)) heights.push(floor);
+
+  // around hexes all over the territory, on their middles and on the middles of their sides, level and tilted
+  const level = Math.atan2(rightZ, rightX);
+  const anchors = placement.anchors();
+  for (const tall of heights) {
+    for (const tilt of TILTS) {
+      for (const [offX, offZ] of ANCHOR_OFFSETS) {
+        for (const anchor of anchors) {
+          const x = anchor.x + offX * view.hexSize;
+          const z = anchor.z + offZ * view.hexSize;
+          const site = siteAt(x, view.groundY(x, z), z, level + tilt, tall * aspect, tall, 'inside');
+          if (site !== null) return site;
+        }
+      }
+    }
+  }
+
   // beside a territory that is too small for its name
   if (placement.hexes > BESIDE_MAX_HEXES && room >= sizes.min * pixel) return null;
-  const { bounds } = placement;
-  const cx = (bounds.minX + bounds.maxX) / 2;
-  const cz = (bounds.minZ + bounds.maxZ) / 2;
-  // half the territory along the screen's horizontal and vertical, hexes included
-  const hx = (bounds.maxX - bounds.minX) / 2;
-  const hz = (bounds.maxZ - bounds.minZ) / 2;
-  const across = Math.abs(rightX) * hx + Math.abs(rightZ) * hz + view.hexSize * 0.9;
-  const down = Math.abs(rightZ) * hx + Math.abs(rightX) * hz + view.hexSize * 0.9;
   // the direction on the ground that runs down the screen
   const downX = -rightZ;
   const downZ = rightX;
-  const heights = [Math.min(ideal, sizes.min * pixel)];
-  if (floor < (heights[0] as number)) heights.push(floor);
-  // on the sea or on land nobody owns first; on a neighbour's land only if there is no such place
-  for (const onForeign of [false, true]) {
+  const shore = placement.shore();
+  for (const keepOff of BESIDE_CLEAR) {
     for (const tall of heights) {
       const wide = tall * aspect;
-      for (const gap of BESIDE_GAPS) {
-        const sideways = across + gap * pixel + wide / 2;
-        const lengthways = down + gap * pixel + tall / 2;
+      const sideways = view.hexSize * 0.87 + tall * BESIDE_GAP + wide / 2;
+      const lengthways = view.hexSize + tall * BESIDE_GAP + tall / 2;
+      for (const hex of shore) {
         for (const [h, v] of BESIDE_PLACES) {
-          const x = cx + rightX * h * sideways + downX * v * lengthways;
-          const z = cz + rightZ * h * sideways + downZ * v * lengthways;
-          let foreign = false;
-          for (const [i, j] of [[0, 0], [-0.45, 0], [0.45, 0], [0, -0.45], [0, 0.45]] as const) {
-            if (placement.foreign(x + rightX * i * wide + downX * j * tall, z + rightZ * i * wide + downZ * j * tall)) foreign = true;
-          }
-          if (foreign !== onForeign) continue;
-          const site = siteAt(x, view.groundY(x, z), z, null, wide, tall, 'beside');
+          const x = hex.x + rightX * h * sideways + downX * v * lengthways;
+          const z = hex.z + rightZ * h * sideways + downZ * v * lengthways;
+          const y = view.groundY(x, z);
+          const site = written(x, y, z, rightX, rightZ, wide, tall, 'beside', keepOff);
           if (site !== null) return site;
         }
       }
@@ -353,6 +420,23 @@ export interface NameRequest {
   readonly placement: NamePlacement;
   /** Width of the written name divided by its height. */
   readonly aspect: number;
+}
+
+/**
+ * The order in which names choose their places: the player's nation first,
+ * so that it is the last to go without a name, then the larger territories.
+ *
+ * @param first the polity of the player, or one that names nothing.
+ */
+export function orderNames<T extends { readonly placement: NamePlacement }>(names: readonly T[], first = -1): T[] {
+  return names
+    .slice()
+    .sort(
+      (a, b) =>
+        Number(b.placement.polity === first) - Number(a.placement.polity === first) ||
+        b.placement.hexes - a.placement.hexes ||
+        a.placement.polity - b.placement.polity,
+    );
 }
 
 /** The view the names are laid out for. */

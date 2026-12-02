@@ -149,6 +149,11 @@ export interface RenderScene {
    * drawn slightly desaturated.
    */
   readonly fog: Uint8Array | null;
+  /**
+   * The polity of the player, if somebody plays: on the political map its
+   * name is placed before all others, so that it is the last to go without.
+   */
+  readonly player?: number;
   /** Improvements by hex index. None if omitted. */
   readonly improvements?: ReadonlyMap<number, ImprovementId>;
   /** Roads by hex index: 1 for a road, 2 for a railway. Drawn through the hex centres. None if omitted. */
@@ -377,8 +382,15 @@ export interface BoardName {
   readonly polity: number;
   /** The four corners of the name on screen, in CSS pixels, in order around it: it lies on the ground, so it can be tilted. */
   readonly corners: readonly { readonly x: number; readonly y: number }[];
-  /** On the best strip of its territory (`home`), on another strip of it (`inside`), or beside a territory too small for it. */
-  readonly where: 'home' | 'inside' | 'beside';
+  /** The same corners on the ground, in world units (`x` east, `z` south), and the height of the name on the ground. */
+  readonly ground: readonly { readonly x: number; readonly z: number }[];
+  readonly tall: number;
+  /**
+   * `inside`: on its own territory, its middle on one of its hexes. `beside`: off it, on sea or on land
+   * nobody owns, at most half its height away from it. Either way no part of it lies over a hex of
+   * another polity.
+   */
+  readonly where: 'inside' | 'beside';
 }
 
 /** The characters of the pieces on the GPU, compared with the canvas they were drawn on. */
@@ -408,8 +420,10 @@ export interface BoardLayout {
   readonly cities: readonly { readonly hex: number; readonly screen: BoardRect }[];
   /** The names of the polities that are written on the political map; empty while it is not shown. */
   readonly names: readonly BoardName[];
-  /** Polities whose territory is in view and whose name found no place free of pieces and cities. */
+  /** Polities whose territory is in view and whose name is not written: it found no place on or beside its own land that is free of pieces, cities and other names. */
   readonly hiddenNames: readonly number[];
+  /** The owner of every hex as drawn, as `MapData.owner`: the ground the names are written on. */
+  readonly owner: Int16Array;
 }
 
 export interface RendererOptions {
