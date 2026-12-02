@@ -18,4 +18,4 @@ The design docs are the source of truth for what the game is. Read [00-overview.
 ## Layout
 
 - `design/` — game design. Changes here are product decisions.
-- Technical docs (architecture, data pipeline) get their own folder when the first code is written.
+- Technical docs sit next to the code: the architecture and commands in [`CLAUDE.md`](../CLAUDE.md), the map pipeline in [`tools/pipeline/README.md`](../tools/pipeline/README.md) and its datasets in [`tools/pipeline/DATA.md`](../tools/pipeline/DATA.md).
