@@ -600,6 +600,9 @@ const zh = {
   'region.short.southeast': '南洋',
   'region.short.other': '诸国',
   'panel.close': '关闭',
+  'place.outside': '不在{city}的辖地内',
+  'place.city': '城市所在的地块',
+  'place.ground': '这块地不能修建{improvement}',
   // policies, diplomacy, trade and city-states (rules core)
   'policy.wellField': '井田',
   'policy.citizenLevy': '国人兵役',
@@ -1652,6 +1655,9 @@ const en: Record<TranslationKey, string> = {
   'region.short.southeast': 'Southeast',
   'region.short.other': 'Others',
   'panel.close': 'Close',
+  'place.outside': 'Not on the land of {city}',
+  'place.city': 'The city stands there',
+  'place.ground': '{improvement} cannot be built on this ground',
   // policies, diplomacy, trade and city-states (rules core)
   'policy.wellField': 'Well-field',
   'policy.citizenLevy': 'Citizen levy',

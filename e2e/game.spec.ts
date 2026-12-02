@@ -1278,9 +1278,7 @@ test('placing an improvement: a hex it cannot go on says why and the choice goes
   if (onSite === undefined) throw new Error('the capital is not in view');
   await page.mouse.click(onSite.x, onSite.y);
   const refused = await look();
-  expect(refused).toMatchObject({ targeting: 'improvement', queue: 0 });
-  expect(refused.reason).not.toBe('');
-  expect(refused.said).not.toBe('');
+  expect(refused).toMatchObject({ targeting: 'improvement', queue: 0, reason: 'city', said: '城市所在的地块' });
   await expect(page.locator('#build-improvements [data-build="improvement:farm"]')).toHaveClass(/active/);
   // hex after hex of the zone: every one that is refused keeps the choice going, and the first that is taken ends it
   let placed = -1;
@@ -1293,7 +1291,7 @@ test('placing an improvement: a hex it cannot go on says why and the choice goes
       expect(now.targeting).toBe('select');
       break;
     }
-    expect(now, `hex ${hex}`).toMatchObject({ targeting: 'improvement', queue: 0 });
+    expect(now, `hex ${hex}`).toMatchObject({ targeting: 'improvement', queue: 0, reason: 'ground', said: '这块地不能修建农田' });
   }
   expect(placed).toBeGreaterThanOrEqual(0);
   expect(

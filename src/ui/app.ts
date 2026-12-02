@@ -69,6 +69,7 @@ import {
   cityZoneAt,
   demandAction,
   pillageAction,
+  placementRefusal,
   politySummary,
   ranking,
   researchView,
@@ -950,9 +951,17 @@ export function createApp(options: AppOptions): App {
       const { city, improvement, hexes } = placing;
       const action: Action = { type: 'queueBuild', polity: player(), city, item: { kind: 'improvement', improvement, hex } };
       if (!hexes.includes(hex)) {
-        // not a hex it can go on: the rules say why, and the improvement still waits for its hex
-        const reason = check(state(), action) ?? 'badTarget';
-        showToast(rejectText(reason), reason);
+        // not a hex it can go on: it says why, and the improvement still waits for its hex
+        const reason = placementRefusal(state(), city, improvement, hex) ?? 'ground';
+        const text =
+          reason === 'outside'
+            ? t('place.outside', { city: cityName(map(), city) })
+            : reason === 'city'
+              ? t('place.city')
+              : reason === 'ground'
+                ? t('place.ground', { improvement: improvementName(improvement) })
+                : rejectText(reason);
+        showToast(text, reason);
         return;
       }
       placing = null;

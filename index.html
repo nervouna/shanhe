@@ -1071,6 +1071,10 @@
         color: var(--vermilion);
         font-size: 11px;
       }
+      /* a refused control that commits (declare war, make peace) keeps its vermilion edge and gives up the fill: the reason is in vermilion */
+      #ui button.control.accent:disabled {
+        background: var(--wash);
+      }
       .offer {
         display: flex;
         align-items: center;
@@ -1088,15 +1092,20 @@
         opacity: 1;
         color: var(--dim);
       }
+      /* a card is a column already: its reason is one more line of it */
       #ui button.policy-card.refused:disabled {
         flex-wrap: nowrap;
       }
-      #ui button .reason {
-        flex-basis: 100%;
+      /* the reason takes a line of its own without widening the control: it counts for nothing in the control's width */
+      #ui button.refused:not(.policy-card) .reason,
+      #ui button.note-text .reason {
+        width: 0;
+        min-width: 100%;
         text-align: left;
+        white-space: normal;
       }
-      #ui button.buy .reason {
-        text-align: right;
+      #ui button.buy.refused .reason {
+        text-align: center;
       }
       #ui button.note-text {
         flex-wrap: wrap;
