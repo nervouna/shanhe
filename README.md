@@ -8,11 +8,18 @@ English | [简体中文](README.zh-CN.md)
 
 A turn-based 4X strategy game for the browser, played on the real terrain of East Asia, Siberia and Southeast Asia. Fifty fictional nations follow real province-level borders and take their flavour from the real places. Units are xiangqi-style pieces on a sand-table map.
 
+![The political map late in a game: fifty nations, their pieces and names](docs/images/political-map.jpg)
+
+![A near view: cities, fields, roads, rivers and xiangqi-style pieces](docs/images/near-view.jpg)
+
+Both pictures are the game running in Chrome on WebGPU, in an AI-only game on turn 101.
+
 ## Status
 
-- **Maturity**: early and under construction. A whole 150-turn game can be played against the AI on the real map, with a first pass of the rules (cities, combat, war and peace, the tech tree, three victories) and of the visuals. Policies, diplomacy, trade and the 50 nations' own traits are not in yet. Development is tracked in the [issues](https://github.com/nervouna/shanhe/issues).
+- **Maturity**: a complete first version, not yet released. A whole 150-turn game can be played against the AI on the real map, as any of the 50 nations and at five difficulty levels, or watched in observer mode. Cities, combat, the tech tree, policies, diplomacy, vassals, trade, city-states, the nations' own units, buildings, traits and leaders, and the three victories are all in. The game saves itself in the browser and can export a save file.
+- **Known limits**: balance is rough. In AI-only games a few nations win far more often than the rest and some never win. Touch controls and the synthesised sound have been tested only by automation, never on a real touch screen or by ear, and outside the automated tests the game has been run on one Mac in Chrome only. Open points are in the [issues](https://github.com/nervouna/shanhe/issues).
 - **Who it is for**: people curious about what a language model can build on its own. The whole game, from design to code, is written by Claude (Anthropic's Fable model) with a human owner who makes product decisions.
-- **What it takes to run**: a desktop browser with WebGPU; WebGL is the fallback. There is no hosted build yet: clone the repository, then `npm ci` and `npm run dev` (Node 24 or later).
+- **What it takes to run**: a desktop browser with WebGPU; WebGL 2 is the fallback. There is no hosted build: clone the repository, then `npm ci` and `npm run dev` (Node 24 or later).
 - **Languages**: Chinese and English UI.
 - **Releases**: none yet.
 
