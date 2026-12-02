@@ -1073,6 +1073,121 @@ async function hexPoints(page: Page, hexes: readonly number[]): Promise<Record<n
   }, hexes);
 }
 
+test('a settler built in play has its free city sites marked while it is selected, and founds a city on one', async ({ page }) => {
+  const errors = collectErrors(page);
+  // the real map: Beihai lies next to the unsettled north. Nothing is drawn: the game is played by its controls
+  await open(page, '/?render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'beihai', seed: 1 }));
+  const look = () =>
+    page.evaluate(() => {
+      const handle = window.__shanhe;
+      if (handle === undefined) throw new Error('window.__shanhe is not set');
+      const { state, ui } = handle;
+      const settler = state.units.find((unit) => unit.owner === state.player && unit.type === 'settler');
+      const selected = state.units.find((unit) => unit.id === ui.selectedUnit);
+      // every city site a settler could found a city on now: an empty site of wasteland nobody has settled
+      const free = state.map.zones.flatMap((zone, index) => (state.zoneOwner[index] === -1 && state.cities[index] === null ? [zone.siteHex] : []));
+      return {
+        turn: state.turn,
+        alive: state.polities[state.player]?.alive === true,
+        main: ui.mainButton.kind,
+        settler: settler === undefined ? null : { id: settler.id, hex: settler.hex },
+        selected: selected === undefined ? null : { id: selected.id, type: selected.type },
+        sites: ui.settleSites,
+        free,
+        cities: state.cities.filter((city) => city !== null && city.owner === state.player).length,
+      };
+    });
+  /** Answers what the main button asks until it asks for nothing more, or until the settler is the selected piece. */
+  const attend = async (): Promise<void> => {
+    for (let guard = 0; guard < 40; guard++) {
+      const now = await look();
+      if (now.main === 'unit') {
+        await page.keyboard.press('Enter');
+        if ((await look()).selected?.type === 'settler') return;
+        await page.click('#selection [data-action="sleep"]');
+      } else if (now.main === 'city') {
+        await page.keyboard.press('Enter');
+        // the settler as soon as the era allows it; until then a building, or else a warrior
+        const wanted = ['#build-units [data-build="unit:settler"]', '#build-buildings button.option', '#build-units [data-build="unit:warrior"]'];
+        for (const selector of wanted) {
+          const option = page.locator(selector).first();
+          if ((await option.count()) === 0) continue;
+          await option.click();
+          break;
+        }
+        await page.click('#city-close');
+      } else if (now.main === 'research') {
+        await page.keyboard.press('Enter');
+        await page.locator('#tech-tree .tech[data-status="open"]').first().click();
+      } else return;
+    }
+    throw new Error('the main button never ran out of units, cities and research');
+  };
+  const endTurn = (): Promise<unknown> => page.evaluate(() => window.__shanhe?.endTurn());
+
+  // play until the capital has built a settler and the main button has brought it up
+  let now = await look();
+  for (let turn = 0; turn < 70; turn++) {
+    await attend();
+    now = await look();
+    if (now.selected?.type === 'settler') break;
+    expect(now.alive, `Beihai fell on turn ${now.turn}`).toBe(true);
+    await endTurn();
+  }
+  console.log(`settler flow: a settler on turn ${now.turn}, ${now.sites?.length ?? 0} of ${now.free.length} free sites marked`);
+  expect(now.selected?.type, 'no settler was built in 70 turns').toBe('settler');
+  const settler = now.selected?.id ?? -1;
+
+  // the hints: free sites in its reach, the quickest first, and each one a site the rules would let it settle
+  const sites = now.sites ?? [];
+  expect(sites.length).toBeGreaterThan(0);
+  expect(sites.length).toBeLessThanOrEqual(8);
+  for (const site of sites) expect(now.free, `site ${site.hex}`).toContain(site.hex);
+  expect(sites.map((site) => site.turns)).toEqual([...sites.map((site) => site.turns)].sort((a, b) => a - b));
+  const target = sites[0];
+  if (target === undefined) throw new Error('no site');
+  expect(target.turns).toBeGreaterThan(0);
+  // away from a site it cannot settle, and the button says so
+  const settle = page.locator('#selection [data-action="settle"]');
+  await expect(settle).toBeDisabled();
+  await expect(settle).toHaveAttribute('data-refused', 'notASettleSite');
+  await expect(settle.locator('.reason')).not.toBeEmpty();
+
+  // a right click on the nearest site sends it there
+  await page.evaluate((hex) => window.__shanhe?.render.renderer.focusHex(hex, { immediate: true }), target.hex);
+  const point = (await hexPoints(page, [target.hex]))[target.hex];
+  if (point === undefined) throw new Error('the site is not on screen');
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  for (let turn = 0; turn < target.turns + 6 && now.settler?.hex !== target.hex; turn++) {
+    await endTurn();
+    now = await look();
+    expect(now.settler, `the settler was lost on turn ${now.turn}`).not.toBeNull();
+  }
+  expect(now.settler).toEqual({ id: settler, hex: target.hex });
+
+  // it has arrived: the site it stands on is the first hint, no turns away, and the button founds the city
+  for (let guard = 0; guard < 40 && (await look()).selected?.id !== settler; guard++) await attend();
+  now = await look();
+  expect(now.selected).toEqual({ id: settler, type: 'settler' });
+  expect(now.sites?.[0]).toEqual({ hex: target.hex, turns: 0 });
+  await expect(settle).toBeEnabled();
+  await settle.click();
+  const after = await page.evaluate((hex) => {
+    const state = window.__shanhe?.state;
+    const zone = state?.map.zones.findIndex((entry) => entry.siteHex === hex) ?? -1;
+    return { owner: state?.cities[zone]?.owner, player: state?.player, zoneOwner: state?.zoneOwner[zone] };
+  }, target.hex);
+  expect(after.owner).toBe(after.player);
+  expect(after.zoneOwner).toBe(after.player);
+  now = await look();
+  expect(now.cities).toBeGreaterThan(1);
+  expect(now.settler).toBeNull();
+  expect(now.sites).toBeNull();
+  expect(now.free).not.toContain(target.hex);
+  expect(errors).toEqual([]);
+});
+
 test('placing an improvement: a hex it cannot go on says why and the choice goes on; the panels close by "Close"', async ({ page }) => {
   const errors = collectErrors(page);
   await open(page, '/?map=fixture&render=off');
