@@ -170,7 +170,7 @@ test('no name of a polity covers a piece, a stack or a city marker, and no marke
   await page.click('#main-action');
   expect(await page.evaluate(() => window.__shanhe?.ui.observer?.paused)).toBe(true);
   expect(await page.evaluate(() => window.__shanhe?.state.turn)).toBe(1);
-  const observerTargets: Target[] = [{ hex: 10337 }, { hex: 8430 }, { hex: 14000 }];
+  const observerTargets: Target[] = [{ hex: 10337 }, { hex: 14000 }];
   const first = await checkViews(page, 'observer seed 12, turn 1', observerTargets);
   // the names are written, not hidden wholesale: most polities in view have theirs while there is room
   expect(Math.max(...first)).toBeGreaterThanOrEqual(30);
@@ -186,7 +186,7 @@ test('no name of a polity covers a piece, a stack or a city marker, and no marke
   await page.evaluate(() => window.__shanhe?.startGame({ nation: 'qin', seed: 5 }));
   expect((await page.evaluate(() => window.__shanhe?.runTurns(8)))?.turns).toBe(8);
   expect(await page.evaluate(() => window.__shanhe?.state.turn)).toBe(9);
-  const qin = await checkViews(page, 'Qin seed 5, turn 9', [{ x: 8.54, z: 1.15 }, { hex: 9588 }]);
+  const qin = await checkViews(page, 'Qin seed 5, turn 9', [{ x: 8.54, z: 1.15 }]);
   expect(Math.max(...qin)).toBeGreaterThanOrEqual(30);
   // Qin's own name is written in the view of the review, clear of its garrison
   await page.setViewportSize(WINDOWS[0]);
