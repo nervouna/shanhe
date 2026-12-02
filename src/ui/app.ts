@@ -73,6 +73,7 @@ import {
   politySummary,
   ranking,
   researchView,
+  skipRefusal,
   upgradeView,
 } from './rules.ts';
 import type { BuildOption } from './rules.ts';
@@ -1257,17 +1258,23 @@ export function createApp(options: AppOptions): App {
     };
     if (def.strength > 0) add('fortify', t('action.fortify'), { type: 'fortify', polity: me, unit: unit.id }, 'fortify');
     add('sleep', t('action.sleep'), { type: 'sleep', polity: me, unit: unit.id }, 'sleep');
+    // skipping is the interface's own, and so is its reason: it stands on the page like the rules' reasons
+    const noSkip = skipRefusal(state(), unit.id);
     actions.append(
-      iconButton('skip', t('action.skip'), () => {
-        host.skip(unit.id);
-        const next = host.pending().find((item) => item.kind === 'unit');
-        if (next !== undefined && next.kind === 'unit') {
-          focus = next;
-          select(next.unit);
-          flyTo(next.hex);
-        } else select(null);
-        refresh();
-      }, { data: { action: 'skip' }, disabled: host.busy || unit.moves <= 0 }),
+      refuse(
+        iconButton('skip', t('action.skip'), () => {
+          host.skip(unit.id);
+          const next = host.pending().find((item) => item.kind === 'unit');
+          if (next !== undefined && next.kind === 'unit') {
+            focus = next;
+            select(next.unit);
+            flyTo(next.hex);
+          } else select(null);
+          refresh();
+        }, { data: { action: 'skip' }, disabled: host.busy || noSkip !== null }),
+        noSkip,
+        noSkip === null ? null : rejectText(noSkip),
+      ),
     );
     const upgrade = upgradeView(state(), unit.id);
     if (upgrade !== null) {
