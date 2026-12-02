@@ -33,8 +33,6 @@ import type { NamePlacement } from './politicalNames.ts';
 import { loadRealMap } from './realMapForTests.ts';
 
 const SIZES = { min: 20, max: 54, floor: 15 };
-/** Set to print the names written per view of the real map. */
-const TALLY = false;
 
 /** A name as `getBoardLayout()` reports it, for the check of the rule. */
 function written(site: NameSite, polity: number): WrittenName {
@@ -405,14 +403,13 @@ describe('the names of the polities on the real map', () => {
     for (const u of [0.3, 0.5, 0.7]) for (const v of [0.3, 0.5, 0.7]) targets.push([rect.minX + (rect.maxX - rect.minX) * u, rect.minZ + (rect.maxZ - rect.minZ) * v]);
     let total = 0;
     let beside = 0;
-    const tally: string[] = [];
     for (const pieces of [standing, crowd]) {
       for (const [width, height] of WINDOWS) {
         for (const distance of DISTANCES) {
           for (const yaw of [0, 0.7]) {
             for (const [x, z] of targets) {
               const view = viewOf(pieces, x, z, distance, yaw, width, height);
-              const { sites, names, hidden } = lay(view);
+              const { sites, names } = lay(view);
               const where = `distance ${distance}, ${width}x${height}, yaw ${yaw}, target ${x}, ${z}`;
               total += sites.length;
               for (const site of sites) {
@@ -431,15 +428,13 @@ describe('the names of the polities on the real map', () => {
               const rule = checkNameRule(names, map.owner, map.width, map.height, layout, (polity) => map.polities[polity]?.nameZh ?? String(polity));
               expect(rule.violations, where).toEqual([]);
               beside += rule.beside;
-              if (yaw === 0 && x === 20) tally.push(`${pieces === crowd ? 'crowd' : 'start'} ${width} d${distance}: in ${rule.inside} beside ${rule.beside} hidden ${hidden}`);
             }
           }
         }
       }
     }
-    if (TALLY) console.log(tally.join('\n'));
     expect(total).toBeGreaterThan(3000);
-    // names beside their territory are the exception
+    // some territories are too small for their name and have it beside them
     expect(beside).toBeGreaterThan(0);
   }, 240_000);
 

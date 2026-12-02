@@ -157,26 +157,32 @@ export function createTerrainMaterial(u: MapUniforms): MeshStandardNodeMaterial 
   //
   // All of it is worked out only where a farmed hex is near (the improvement layer, read smoothly, is
   // above nothing there): it is a good part of the cost of a pixel of ground, and most ground is not
-  // farmed. What the branch needs from outside it is put into variables before it, and nothing in it
+  // farmed. What the branch needs from outside it is handed to the function, and nothing in it
   // takes a derivative: the size of a pixel is measured outside.
   //
   // a pixel in hex sizes: as the fields shrink towards the size of a pixel their edges soften and their
   // crops blend into one colour, so that the patchwork fades out and is never a grid of pixels
   const footprint = fwidth(p.x).add(fwidth(p.y)).mul(0.5);
-  const farm = Fn(() => {
+  type FarmInputs = [
+    at: Node<'vec2'>,
+    pixel: Node<'float'>,
+    close: Node<'float'>,
+    high: Node<'float'>,
+    sloped: Node<'float'>,
+    bend: Node<'vec2'>,
+    broad1: Node<'vec4'>,
+    broad2: Node<'vec4'>,
+    fine1: Node<'vec4'>,
+    fine2: Node<'vec4'>,
+    near: Node<'float'>,
+    hexSize: Node<'float'>,
+    mapRect: Node<'vec4'>,
+  ];
+  // a function of its own in the shader, called once: the colour and the relief of the ground both read what it gives
+  const farmlandAt = Fn(([at, pixel, close, high, sloped, bend, broad1, broad2, fine1, fine2, near, hexSize, mapRect]: FarmInputs) => {
     // the colour of the field, and in the fourth place how much of the ground is tilled (in 127 steps) with the furrows as its fraction
     const result = vec4(0).toVar();
-    const at = p.toVar();
-    const pixel = footprint.toVar();
-    const close = nearby.toVar();
-    const high = metres.toVar();
-    const sloped = smoothstep(0.012, 0.05, slope).toVar();
-    const bend = warp.toVar();
-    const broad1 = wide.toVar();
-    const broad2 = wider.toVar();
-    const fine1 = mid.toVar();
-    const fine2 = small.toVar();
-    If(improved.r.greaterThan(FARM_NEAR), () => {
+    If(near.greaterThan(FARM_NEAR), () => {
       const hoodBent = vec2(at.x.mul(0.866).sub(at.y.mul(0.5)), at.x.mul(0.5).add(at.y.mul(0.866)))
         .div(FIELD_NEIGHBOURHOOD)
         .add(vec2(broad1.b, broad1.g).sub(0.5).mul(0.9))
@@ -232,14 +238,33 @@ export function createTerrainMaterial(u: MapUniforms): MeshStandardNodeMaterial 
         .div(fieldsPer)
         .add(vec2(fieldSeedR, fieldSeedA).sub(0.5).mul(0.6))
         .add(bend.mul(0.4));
-      const tilled = texture(u.textures.improvement, mapUv(u, vec2(fieldMiddle.mul(u.hexSize)))).level(float(0)).r;
+      const tilled = texture(u.textures.improvement, fieldMiddle.mul(hexSize).sub(mapRect.xy).mul(mapRect.zw)).level(float(0)).r;
       const fallow = smoothstep(0.1, 0.14, fract(fieldSeedG.mul(7.3).add(fieldSeedB.mul(3.1))));
       // the farmland ends in a soft, uneven edge
       const share = smoothstep(0.34, 0.46, tilled).mul(fallow).mul(smoothstep(float(-0.01), pixel.add(0.045), fieldEdge));
       result.assign(vec4(field, floor(share.mul(127)).add(rows.mul(0.98))));
     });
     return result;
-  })();
+  }).setLayout({
+    name: 'farmlandAt',
+    type: 'vec4',
+    inputs: [
+      { name: 'at', type: 'vec2' },
+      { name: 'pixel', type: 'float' },
+      { name: 'close', type: 'float' },
+      { name: 'high', type: 'float' },
+      { name: 'sloped', type: 'float' },
+      { name: 'bend', type: 'vec2' },
+      { name: 'broad1', type: 'vec4' },
+      { name: 'broad2', type: 'vec4' },
+      { name: 'fine1', type: 'vec4' },
+      { name: 'fine2', type: 'vec4' },
+      { name: 'near', type: 'float' },
+      { name: 'hexSize', type: 'float' },
+      { name: 'mapRect', type: 'vec4' },
+    ],
+  });
+  const farm = farmlandAt(p, footprint, nearby, metres, smoothstep(0.012, 0.05, slope), warp, wide, wider, mid, small, improved.r, u.hexSize, u.mapRect);
   // the far end of a long field can reach past where the branch is taken: it fades out there
   const farmed = floor(farm.a).div(127).mul(smoothstep(FARM_NEAR, FARM_NEAR * 8, improved.r));
   const rows = fract(farm.a).div(0.98);
