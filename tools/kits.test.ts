@@ -2,14 +2,21 @@
  * The nation kits against the committed map in `public/data/`: every nation
  * of the map has its kit, every specialty of the kits is a resource of the
  * map under the same names, and every part of every kit has something to
- * act on in its nation's own starting land (`checkKits`).
+ * act on in its nation's own starting land (`checkKits`). The nations whose
+ * unique unit takes a strategic resource build it from their own cities, and
+ * the buffs that the third rules review found dead at home are shown at work.
  */
 
 import { describe, expect, it } from 'vitest';
 import { cloneState, createCtx } from '../src/core/context.ts';
-import { createGame } from '../src/core/game.ts';
+import { UNITS } from '../src/core/data.ts';
+import { applyAction, createGame, endTurn } from '../src/core/game.ts';
 import { checkKits, countKitParts } from '../src/core/kitCheck.ts';
 import { KITS, KIT_NATIONS, WASTELAND_LUXURIES } from '../src/core/kits.ts';
+import { fightPercent } from '../src/core/modifiers.ts';
+import { ownsResource } from '../src/core/tech.ts';
+import { edit, learn, put } from '../src/core/testUtil.ts';
+import type { GameState } from '../src/core/types.ts';
 import { dictionaries } from '../src/shared/i18n.ts';
 import { loadMap } from './pipeline/loadMap.ts';
 
@@ -80,5 +87,107 @@ describe('the kits on the real map', () => {
     expect(countKitParts(map)).toBeGreaterThanOrEqual(4 * 50);
     const findings = checkKits(map).map((entry) => `${entry.nation} ${entry.part}: ${entry.what} (${entry.why})`);
     expect(findings).toEqual([]);
+  });
+});
+
+/** The nations whose unique unit is cavalry built from horses that the map's real horse regions leave out. */
+const HORSE_NATIONS: readonly (readonly [nation: string, zh: string, unit: string])[] = [
+  ['yan', '燕', 'youzhouCavalry'],
+  ['jin', '晋', 'bingzhouCavalry'],
+  ['xixia', '西夏', 'ironHawk'],
+  ['liaodong', '辽东', 'guanningCavalry'],
+  ['fuyu', '扶余', 'armouredCavalry'],
+];
+
+describe('unique units built from a strategic resource, on the real map', () => {
+  const indexOf = (nation: string): number => map.polities.findIndex((entry) => entry.id === nation && entry.kind === 'nation');
+
+  /** A game the nation plays itself, knowing the unit's tech and the tech that shows the resource. */
+  function ready(nation: string): { state: GameState; polity: number; capital: number } {
+    const polity = indexOf(nation);
+    const def = UNITS[KITS[nation]!.unit]!;
+    const state = learn(createGame(map, { seed: 1, player: nation }), polity, ['husbandry', def.tech!]);
+    return { state, polity, capital: map.polities[polity]!.capitalZone };
+  }
+
+  it.each(HORSE_NATIONS)('%s %s queues its %s in its own capital, with horses from its own land and no deal', (nation, _zh, unit) => {
+    const def = UNITS[unit]!;
+    expect(def.nation).toBe(nation);
+    expect(def.resource).toBe('horses');
+    expect(KITS[nation]!.unit).toBe(unit);
+    const { state, polity, capital } = ready(nation);
+    expect(state.deals).toEqual([]);
+    expect(state.cities[capital]?.owner).toBe(polity);
+    // The generic id stands for the unique unit, as in the game's build list.
+    const item = { kind: 'unit', unit: def.replaces ?? def.id } as const;
+    const queued = applyAction(state, { type: 'queueBuild', polity, city: capital, item });
+    expect(queued.ok, queued.ok ? '' : queued.reason).toBe(true);
+    expect(ownsResource(createCtx(cloneState(state)), polity, 'horses')).toBe(true);
+    // The horses lie in one of its own zones, and it is the horses that allow the unit: without them it is refused.
+    const horses = map.resources.findIndex((entry) => entry.id === 'horses');
+    const own = [...map.resource.keys()].filter((hex) => map.resource[hex] === horses && map.zones[map.zone[hex]!]?.polity === polity);
+    expect(own.length).toBeGreaterThan(0);
+    const bare = Int16Array.from(map.resource);
+    for (const hex of own) bare[hex] = -1;
+    const without = learn(createGame({ ...map, resource: bare }, { seed: 1, player: nation }), polity, ['husbandry', def.tech!]);
+    const refused = applyAction(without, { type: 'queueBuild', polity, city: capital, item });
+    expect(refused.ok ? 'ok' : refused.reason).toBe('needsResource');
+  });
+
+  it('gives every nation the strategic resource of its unique unit on its own land', () => {
+    const start = createCtx(cloneState(learn(state, 'all')));
+    for (const nation of KIT_NATIONS) {
+      const def = UNITS[KITS[nation]!.unit]!;
+      if (def.resource !== null) expect(ownsResource(start, indexOf(nation), def.resource), `${nation}: ${def.resource}`).toBe(true);
+    }
+  });
+
+  it('lets 西夏 build an Iron Hawk that starts with its leader\'s experience', () => {
+    const def = UNITS.ironHawk!;
+    const { state: known, polity, capital } = ready('xixia');
+    expect(KITS.xixia!.leader).toEqual([{ type: 'startXp', xp: 4, unit: { classes: ['cavalry'] } }]);
+    const queued = applyAction(known, { type: 'queueBuild', polity, city: capital, item: { kind: 'unit', unit: def.replaces ?? def.id } });
+    if (!queued.ok) throw new Error(queued.reason);
+    // The work is done by hand; the turn delivers the unit.
+    const built = endTurn(edit(queued.state, (draft) => {
+      draft.cities[capital]!.progress = 10_000;
+    })).state;
+    const hawks = built.units.filter((unit) => unit.owner === polity && unit.type === 'ironHawk');
+    expect(hawks).toHaveLength(1);
+    expect(hawks[0]!.xp).toBe(4);
+    // The buff is the leader's: the same unit of a nation without it starts with none.
+    expect(def.abilities.some((ability) => ability.type === 'startXp')).toBe(false);
+  });
+});
+
+describe("吴's leader on the real map", () => {
+  it('strengthens a unit that defends on a river hex of its own land', () => {
+    const wu = map.polities.findIndex((entry) => entry.id === 'wu');
+    const foe = map.polities.findIndex((entry) => entry.id === 'huainan');
+    const own = (hex: number): boolean =>
+      map.zone[hex]! >= 0 && map.zones[map.zone[hex]!]!.polity === wu && ctx.topo.enterable[hex] === 1 && ctx.topo.siteZone[hex] === -1;
+    const hexes = [...map.riverEdges.keys()].filter(own);
+    const river = hexes.find((hex) => map.riverEdges[hex] !== 0)!;
+    const dry = hexes.find((hex) => map.riverEdges[hex] === 0)!;
+    expect(river).toBeGreaterThanOrEqual(0);
+    expect(dry).toBeGreaterThanOrEqual(0);
+    const percent = (owner: number, hex: number, role: 'attack' | 'defend'): number => {
+      let id = 0;
+      let enemy = 0;
+      const set = createCtx(cloneState(edit(state, (draft) => {
+        draft.units = [];
+        id = put(draft, 'warrior', owner, hex).id;
+        enemy = put(draft, 'warrior', owner === wu ? foe : wu, hex === river ? dry : river).id;
+      })));
+      const unit = set.unitById.get(id)!;
+      const rival = set.unitById.get(enemy)!;
+      // A warrior has no ability of its own, and nothing else is in play on turn 1: what is left is the leader's.
+      return fightPercent(set, unit, { role, ranged: false, acrossRiver: false, enemy: rival.owner, enemyUnit: rival, enemyCity: null });
+    };
+    expect(percent(wu, river, 'defend')).toBe(5);
+    // Not off the river, not in the attack, and not for another nation.
+    expect(percent(wu, dry, 'defend')).toBe(0);
+    expect(percent(wu, river, 'attack')).toBe(0);
+    expect(percent(foe, river, 'defend')).toBe(0);
   });
 });

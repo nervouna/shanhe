@@ -373,7 +373,7 @@ const KIT_TABLE = {
     // 漕运: cities on a river or with a canal gain gold.
     trait: [{ type: 'cityYield', yields: { gold: 3 }, city: { waterway: true } }],
     unit: 'wuHookSwordsman', building: 'classicalGarden', buildingKind: 'building', specialty: 'silk',
-    leader: [{ type: 'strength', percent: 5, when: { role: 'defend', acrossRiver: true } }],
+    leader: [{ type: 'strength', percent: 5, when: { role: 'defend', hex: { river: true } } }],
     personality: 'seafaring', difficulty: 'veryHard', family: 'jiangnan',
   },
   yue: {

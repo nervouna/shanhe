@@ -205,7 +205,7 @@ Rules:
 
 In detail:
 
-- **Unlocking.** A nation's culture of each turn is added to a store. The card after `n` unlocked ones costs `6 + 0.85 × n²` culture, rounded (6, 7, 9, 14, 20, 27, …, 456 for the last). The nation chooses which card to unlock among those of the eras it has entered. With this the winner of an AI game holds 16–24 cards when the game ends, all 24 in about a third of the games (festivals in idle cities add to that); a nation that neglects culture gets about half as many.
+- **Unlocking.** A nation's culture of each turn is added to a store. The card after `n` unlocked ones costs `6 + 0.85 × n²` culture, rounded (6, 7, 9, 14, 20, 27, …, 456 for the last). The nation chooses which card to unlock among those of the eras it has entered. With this the winner of an AI game holds 19–24 cards when the game ends, all 24 in about half of the games: 16 of the 30 games of a batch on the shipped map (seeds 1–30, 150 turns), and 23 or 24 in 22 of them (festivals in idle cities add to that); a nation that neglects culture gets about half as many.
 - **Slots by era**: 2, 3, 4, 5, 6, 6. Only slotted cards have an effect.
 - **Swaps.** Emptying a slot is always allowed, and so is putting a card into a slot that has never held one or has stood empty for 5 turns. Replacing a card is a swap: it uses a free swap if the nation has one (each card unlocked grants one, and they add up), and otherwise it is allowed only when no cooldown runs and starts a cooldown of 5 turns. Taking a card out and putting another into the same slot within 5 turns is the same swap in two steps: the second step counts as the swap, so the cooldown cannot be walked round.
 - City-states have no policy cards.

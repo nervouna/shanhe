@@ -8,7 +8,8 @@
  * made of: a modifier that names a kind of ground needs such ground at
  * home, one that names a kind of route needs such a route from one of the
  * nation's own sites, one that names a kind of unit or building needs a
- * home city that can build it. The rules' own functions answer (`checkItem`,
+ * home city that can build it, with the strategic resource it takes on the
+ * nation's own land. The rules' own functions answer (`checkItem`,
  * `canImprove`, `findRoutePath`, `hexMatches`, `cityMatches`,
  * `routeMatches`), on two states of the map: the game as it starts, and the
  * same game with every site of every nation settled and every tech known.
@@ -159,12 +160,15 @@ function unitsOf(home: Home): UnitDef[] {
   );
 }
 
-/** True if a home city can build the unit, with every tech known. A missing strategic resource can be bought. */
+/**
+ * True if a home city can build the unit, with every tech known. A strategic
+ * resource it needs must lie on the nation's own land: nobody sells anything
+ * in the settled world, and what can only be bought is not the nation's own.
+ */
 function buildsUnit(home: Home, def: UnitDef): boolean {
   const generic = def.replaces ?? def.id;
   return home.zones.some((zone) => {
-    const reason = checkItem(home.full, cityOf(home, zone), { kind: 'unit', unit: generic });
-    return reason === null || reason === 'needsResource';
+    return checkItem(home.full, cityOf(home, zone), { kind: 'unit', unit: generic }) === null;
   });
 }
 
