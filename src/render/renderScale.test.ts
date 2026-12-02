@@ -3,7 +3,6 @@ import {
   DEFAULT_SCALE_STEPS,
   FIRST_HOLD,
   GPU_CALM_WINDOWS,
-  GPU_FITS,
   GPU_OVER,
   PROBE_FRAMES,
   QUALITY_SETTINGS,
@@ -177,26 +176,49 @@ describe('createScaleController, with the GPU time known', () => {
 
   it('goes straight to the highest step that fits the budget, in one window', () => {
     const controller = createScaleController({ targetMs: TARGET });
-    // 30 ms at full resolution: 0.7 takes 14.7 ms, over what counts as fitting; 0.6 takes 10.8 ms
+    // 30 ms at full resolution: 0.85 takes 21.7 ms, 0.7 takes 14.7 ms, which is within the budget
     const scales = run(controller, 30, SCALE_WINDOW);
-    expect(scales.at(-1)).toBe(0.6);
-    expect(new Set(scales)).toEqual(new Set([1, 0.6]));
-    expect(new Set(run(controller, 30, 3000))).toEqual(new Set([0.6]));
+    expect(scales.at(-1)).toBe(0.7);
+    expect(new Set(scales)).toEqual(new Set([1, 0.7]));
+    // and stays: a step up would not fit
+    expect(new Set(run(controller, 30, 6000))).toEqual(new Set([0.7]));
   });
 
-  it('holds 60 frames per second at the scale it rests at, and never tries a scale that does not', () => {
+  it('holds 60 frames per second: frames over budget are a passing try, a few in a thousand', () => {
     for (const full of [12, 17, 20, 24, 28, 34, 45, 60]) {
       const controller = createScaleController({ targetMs: TARGET });
       run(controller, full, 10 * SCALE_WINDOW);
-      const rest = controller.scale;
-      const later = run(controller, full, 6000);
-      expect(new Set(later), `${full} ms at full resolution`).toEqual(new Set([rest]));
-      const gpuMs = full * rest ** 2;
-      if (rest > 0.5) expect(gpuMs).toBeLessThanOrEqual(TARGET * GPU_OVER);
-      // no step above it would fit
-      const above = DEFAULT_SCALE_STEPS[DEFAULT_SCALE_STEPS.indexOf(rest) - 1];
-      if (above !== undefined) expect(full * above ** 2).toBeGreaterThan(TARGET * GPU_FITS);
+      // ten minutes
+      const later = run(controller, full, 36_000);
+      const over = later.filter((scale) => full * scale ** 2 > TARGET * GPU_OVER).length;
+      expect(over / later.length, `${full} ms at full resolution`).toBeLessThan(0.01);
+      // few changes of scale: a try that fails is repeated ever more rarely
+      expect(changes(later), `${full} ms at full resolution`).toBeLessThanOrEqual(12);
+      // and it rests on a scale that is within budget
+      const rest = later.at(-1) as number;
+      if (rest > 0.5) expect(full * rest ** 2).toBeLessThanOrEqual(TARGET * GPU_OVER);
     }
+  });
+
+  it('learns the part of a frame that does not follow the pixels, and finds the scale that fits', () => {
+    // 9 ms whatever the scale, and 9 ms more at full resolution: 18 ms at 1, 15.5 at 0.85, 13.4 at 0.7
+    const controller = createScaleController({ targetMs: TARGET });
+    const scales: number[] = [];
+    const feedLoad = (fixed: number, perPixel: number, frames: number): void => {
+      for (let i = 0; i < frames; i++) {
+        const gpuMs = fixed + perPixel * controller.scale ** 2;
+        scales.push(controller.sample(interval(gpuMs), { gpuMs, cpuMs: 2 }));
+      }
+    };
+    feedLoad(9, 9, 6 * SCALE_WINDOW);
+    expect(controller.scale).toBe(0.7);
+    // the view gets lighter: 9 ms and 3 ms more at full resolution. Taking the whole frame to follow the pixels
+    // would keep it at 0.7 for good (10.5 ms there, "15 ms" at 0.85); it is back at full resolution within the minute
+    feedLoad(9, 3, 3600);
+    expect(controller.scale).toBe(1);
+    // without a step that went over budget on the way
+    const tail = scales.slice(-3600);
+    for (let i = 1; i < tail.length; i++) expect(tail[i]).toBeGreaterThanOrEqual(tail[i - 1] as number);
   });
 
   it('does not sit at its floor when the budget is met at a higher scale', () => {
@@ -213,9 +235,9 @@ describe('createScaleController, with the GPU time known', () => {
   it('steps up only after the GPU time has fitted for a few windows', () => {
     const controller = createScaleController({ targetMs: TARGET });
     run(controller, 30, 2 * SCALE_WINDOW);
-    expect(controller.scale).toBe(0.6);
+    expect(controller.scale).toBe(0.7);
     const scales = run(controller, 12, SETTLE_FRAMES + GPU_CALM_WINDOWS * SCALE_WINDOW - 1);
-    expect(new Set(scales)).toEqual(new Set([0.6]));
+    expect(new Set(scales)).toEqual(new Set([0.7]));
     expect(run(controller, 12, 1).at(-1)).toBe(1);
   });
 
@@ -324,23 +346,26 @@ describe('createScaleController on recorded traces, WebGPU under a 60 Hz cap', (
   });
 
   for (const scenario of ['restNear', 'restMiddle', 'streamingPan'] as const) {
-    it(`${scenario}: settles within two seconds on a scale that holds the budget, and stays`, () => {
+    it(`${scenario}: settles within two seconds on a scale that holds the budget, and tries a higher one rarely`, () => {
       const controller = createScaleController({ targetMs: TARGET });
       const start = replay(controller, WEBGPU_TRACES, scenario, 120);
       const rest = controller.scale;
-      const later = replay(controller, WEBGPU_TRACES, scenario, MINUTE);
-      // no change of scale in a minute: no probe, no burst of long frames from one
-      expect(changes(later.scales), `scales ${[...new Set(later.scales)].join(', ')}`).toBe(0);
       expect(changes(start.scales)).toBeLessThanOrEqual(2);
       const trace = WEBGPU_TRACES.get(rest)?.[scenario] ?? [];
       // the GPU's recorded time at that scale is within the budget
       expect(gpuMedian(trace)).toBeLessThanOrEqual(TARGET * GPU_OVER);
-      // and the scale is not lower than it has to be: the step above would not fit by the estimate
-      const above = DEFAULT_SCALE_STEPS[DEFAULT_SCALE_STEPS.indexOf(rest) - 1];
-      if (above !== undefined) expect(gpuMedian(trace) * (above / rest) ** 2).toBeGreaterThan(TARGET * GPU_FITS);
-      // every long frame of that minute is one the recording has at that scale: the controller added none
+      // five minutes: the scale is the one it settled on but for a few short tries of the step above
+      const later = replay(controller, WEBGPU_TRACES, scenario, 5 * MINUTE);
+      const above = DEFAULT_SCALE_STEPS[DEFAULT_SCALE_STEPS.indexOf(rest) - 1] ?? rest;
+      expect(later.scales.filter((scale) => scale !== rest && scale !== above), `scales ${[...new Set(later.scales)].join(', ')}`).toEqual([]);
+      const tries = later.scales.filter((scale, i) => scale !== (later.scales[i - 1] ?? rest) && scale === above).length;
+      expect(tries).toBeLessThanOrEqual(4);
+      // a try that does not hold is over in a window or two: all of them together are a few seconds in five minutes
+      const held = gpuMedian(WEBGPU_TRACES.get(above)?.[scenario] ?? []) <= TARGET * GPU_OVER;
+      if (!held) expect(later.scales.filter((scale) => scale === above).length).toBeLessThanOrEqual(tries * (SETTLE_FRAMES + 2 * SCALE_WINDOW));
+      // so the long frames of those minutes are the recording's own at that scale, and a handful more
       const longFrames = later.intervals.filter((ms) => ms > LONG).length;
-      expect(longFrames / MINUTE).toBeLessThanOrEqual(longShare(trace) + 0.001);
+      expect(longFrames / later.intervals.length).toBeLessThanOrEqual(Math.max(longShare(trace), held ? longShare(WEBGPU_TRACES.get(above)?.[scenario] ?? []) : 0) + 0.006);
     });
   }
 
@@ -357,17 +382,18 @@ describe('createScaleController on recorded traces, WebGPU under a 60 Hz cap', (
     expect(changes(later.scales)).toBeLessThanOrEqual(6);
   });
 
-  it('at rest there is no burst of 30 fps frames', () => {
+  it('at rest there is no recurring burst of 30 fps frames', () => {
     const controller = createScaleController({ targetMs: TARGET });
     replay(controller, WEBGPU_TRACES, 'restNear', 120);
-    const { intervals } = replay(controller, WEBGPU_TRACES, 'restNear', MINUTE);
+    const { intervals } = replay(controller, WEBGPU_TRACES, 'restNear', 5 * MINUTE);
+    // runs of more than three long frames in a row: none, or the few tries of a higher step
     let run = 0;
-    let longest = 0;
+    let bursts = 0;
     for (const ms of intervals) {
       run = ms > LONG ? run + 1 : 0;
-      longest = Math.max(longest, run);
+      if (run === 4) bursts++;
     }
-    expect(longest).toBeLessThanOrEqual(1);
+    expect(bursts).toBeLessThanOrEqual(4);
   });
 
   it('streaming does not push the scale below what the view at rest holds: late frames the page caused lower nothing', () => {

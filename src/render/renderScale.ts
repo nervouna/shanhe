@@ -10,10 +10,14 @@
  * - **The GPU's own time for a frame**, where the browser reports it
  *   (`gpuTimer.ts`). It says how much of the budget a frame uses, and what a
  *   higher scale would cost, so the scale goes straight to the highest step
- *   that fits and never has to be tried out. A frame that came late while
- *   the GPU had time to spare was held up by the main thread (terrain coming
- *   in, a turn being drawn), which a lower scale would not help: such frames
- *   are measured like any other and lower nothing.
+ *   that fits. Part of that time does not follow the pixels (the passes of
+ *   a frame are handed over one after the other); the controller learns how
+ *   much from the times it has seen at two scales, and where it has seen
+ *   only one and the GPU has plenty of room, it tries the next step, rarely.
+ *   A frame that came late while the GPU had time to spare was held up by
+ *   the main thread (terrain coming in, a turn being drawn), which a lower
+ *   scale would not help: such frames are measured like any other and lower
+ *   nothing.
  * - **The time between frames**, where it does not. Then a higher scale can
  *   only be tried: after a long calm stretch the scale steps up; if frames
  *   then run long it steps back within a few frames and waits twice as long
@@ -98,6 +102,20 @@ export const GPU_CALM_WINDOWS = 2;
  * many windows was a misjudgement: the next one waits twice as many windows.
  */
 export const GPU_CONFIRM_WINDOWS = 30;
+/**
+ * The GPU's time at another scale is remembered for this many windows (four
+ * seconds): with the time at the current scale it tells how much of a frame
+ * follows the pixels and how much does not. Not for longer, because the view
+ * moves on and the two times would be of different pictures.
+ */
+export const GPU_MEMORY_WINDOWS = 12;
+/**
+ * Where nothing is remembered from another scale, the estimate takes the
+ * whole frame to follow the pixels, which is too careful. A GPU that uses
+ * less than this share of the target then gets the next step to try, after
+ * as many calm windows as a probe by the time between frames needs.
+ */
+export const GPU_ROOM = 0.7;
 const MAX_GPU_CALM_WINDOWS = 128;
 /**
  * Windows in a row of mostly long frames, with the GPU reporting room to
@@ -106,9 +124,9 @@ const MAX_GPU_CALM_WINDOWS = 128;
  */
 export const STUCK_WINDOWS = 6;
 
-function median(values: number[]): number {
-  values.sort((a, b) => a - b);
-  return values[Math.floor(values.length / 2)] as number;
+/** The value below which `share` of the sorted values lie. */
+function quantile(sorted: readonly number[], share: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] as number;
 }
 
 export function createScaleController(options: ScaleControllerOptions): ScaleController {
@@ -139,10 +157,21 @@ export function createScaleController(options: ScaleControllerOptions): ScaleCon
   /** Windows that have to fit before a step up by the GPU's time, and windows since the last such step. */
   let fitHold = GPU_CALM_WINDOWS;
   let sinceUp = Infinity;
+  /** The GPU's time in the last window judged at the current scale. */
+  let lastGpu: number | null = null;
+  /** The GPU's time at the scale that was in use before, and the windows since. */
+  let other: { readonly index: number; readonly gpuMs: number; age: number } | null = null;
+  /** Windows in a row with room on the GPU while the estimate says the next step does not fit. */
+  let roomWindows = 0;
+  /** Whether the last step up was a try and not the estimate's doing. */
+  let triedUp = false;
 
   const scaleAt = (i: number): number => steps[i] as number;
 
   const change = (next: number): void => {
+    if (lastGpu !== null) other = { index, gpuMs: lastGpu, age: 0 };
+    lastGpu = null;
+    roomWindows = 0;
     index = next;
     frames = 0;
     long = 0;
@@ -154,18 +183,47 @@ export function createScaleController(options: ScaleControllerOptions): ScaleCon
     settle = SETTLE_FRAMES;
   };
 
-  /** The GPU's time at step `to`, from its time at the current step: the cost of a frame follows its pixels. */
-  const gpuAt = (gpuMs: number, to: number): number => gpuMs * (scaleAt(to) / scaleAt(index)) ** 2;
+  /** Whether the time remembered from another scale can be used with the time at the current one. */
+  const remembered = (): boolean => other !== null && other.index !== index && other.age <= GPU_MEMORY_WINDOWS;
+
+  /**
+   * The GPU's time at step `to`, from its time at the current step. A frame
+   * costs a part that follows its pixels and a part that does not: with a
+   * time remembered from another scale the two are told apart; without one
+   * the whole frame is taken to follow the pixels.
+   */
+  const gpuAt = (gpuMs: number, to: number): number => {
+    const here = scaleAt(index) ** 2;
+    const there = scaleAt(to) ** 2;
+    if (other !== null && remembered()) {
+      const perPixel = (gpuMs - other.gpuMs) / (here - scaleAt(other.index) ** 2);
+      const fixed = gpuMs - perPixel * here;
+      // times that do not fit a frame of a fixed and a per-pixel part are of different views: not used
+      if (perPixel >= 0 && fixed >= 0) return fixed + perPixel * there;
+    }
+    return (gpuMs * there) / here;
+  };
 
   /** One window with the GPU's time known. */
-  const judgeByGpu = (gpuMs: number, share: number): void => {
-    if (gpuMs > target * GPU_OVER) {
-      // a step up that did not hold: the estimate was too kind, so the next one is asked for longer
-      if (sinceUp < GPU_CONFIRM_WINDOWS) fitHold = Math.min(fitHold * 2, MAX_GPU_CALM_WINDOWS);
+  /**
+   * @param gpuMs the GPU's time in the middle of the window.
+   * @param gpuLow its time in the better frames of the window: over budget means over budget throughout,
+   *   not a passing burst (the GPU's span also stretches when the page is slow to hand its passes over).
+   */
+  const judgeByGpu = (gpuMs: number, gpuLow: number, share: number): void => {
+    lastGpu = gpuMs;
+    if (other !== null) other.age++;
+    if (gpuLow > target * GPU_OVER) {
+      // a step up that did not hold: the estimate was too kind, or the try failed; the next one is asked for longer
+      if (sinceUp < GPU_CONFIRM_WINDOWS) {
+        if (triedUp) hold = Math.min(hold * 4, MAX_HOLD);
+        else fitHold = Math.min(fitHold * 2, MAX_GPU_CALM_WINDOWS);
+      }
       sinceUp = Infinity;
-      // straight to the highest step that fits, and at least one step down
+      // straight to the highest step that is within budget by the window's better frames, and at least one
+      // step down: the first frames of a new view also carry work that does not come again
       let next = index + 1;
-      while (next < steps.length - 1 && gpuAt(gpuMs, next) > target * GPU_FITS) next++;
+      while (next < steps.length - 1 && gpuAt(gpuLow, next) > target * GPU_OVER) next++;
       probing = false;
       if (index < steps.length - 1) change(Math.min(next, steps.length - 1));
       return;
@@ -184,7 +242,10 @@ export function createScaleController(options: ScaleControllerOptions): ScaleCon
     }
     stuckWindows = 0;
     sinceUp++;
-    if (sinceUp === GPU_CONFIRM_WINDOWS) fitHold = GPU_CALM_WINDOWS;
+    if (sinceUp === GPU_CONFIRM_WINDOWS) {
+      if (triedUp) hold = FIRST_HOLD;
+      else fitHold = GPU_CALM_WINDOWS;
+    }
     if (index === 0) return;
     if (calmWindows < 0) {
       // after a drop the GPU did not explain, calm windows are counted before its time is trusted again
@@ -198,9 +259,21 @@ export function createScaleController(options: ScaleControllerOptions): ScaleCon
         while (next > 0 && gpuAt(gpuMs, next - 1) <= target * GPU_FITS) next--;
         change(next);
         sinceUp = 0;
+        triedUp = false;
       }
     } else {
       fitWindows = 0;
+      // the estimate says no, on one scale's evidence alone, and the GPU has plenty of room: try the next step, rarely
+      if (!remembered() && gpuMs <= target * GPU_ROOM && share <= CALM_SHARE) {
+        roomWindows++;
+        if (roomWindows >= hold) {
+          change(index - 1);
+          sinceUp = 0;
+          triedUp = true;
+        }
+      } else {
+        roomWindows = 0;
+      }
     }
   };
 
@@ -274,12 +347,15 @@ export function createScaleController(options: ScaleControllerOptions): ScaleCon
       for (let i = quarter; i < window.length - quarter; i++) middle += window[i] as number;
       const slow = window.length >= 4 && middle / (window.length - 2 * quarter) > slowMs;
       // the GPU's time counts when most of the window has it
-      const gpu = gpuWindow.length * 2 >= frames ? median(gpuWindow) : null;
+      const timedWindow = gpuWindow.length * 2 >= frames;
+      gpuWindow.sort((a, b) => a - b);
+      const gpu = timedWindow ? quantile(gpuWindow, 0.5) : null;
+      const gpuLow = timedWindow ? quantile(gpuWindow, 0.25) : 0;
       frames = 0;
       long = 0;
       window.length = 0;
       gpuWindow.length = 0;
-      if (gpu !== null) judgeByGpu(gpu, share);
+      if (gpu !== null) judgeByGpu(gpu, gpuLow, share);
       else judgeByInterval(share, slow);
       return scaleAt(index);
     },
@@ -291,6 +367,9 @@ export function createScaleController(options: ScaleControllerOptions): ScaleCon
       hitched = false;
       fitHold = GPU_CALM_WINDOWS;
       sinceUp = Infinity;
+      lastGpu = null;
+      other = null;
+      triedUp = false;
     },
   };
 }
