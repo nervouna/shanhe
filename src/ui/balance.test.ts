@@ -48,12 +48,12 @@ describe('the supply on screen', () => {
   it('shows no surcharge at the limit, and warns that the next fighting unit goes over', () => {
     const supply = supplyOf(army(limit), JIA);
     expect(supply).toMatchObject({ value: `${limit}/${limit}`, text: `补给 ${limit}/${limit}`, over: false, surcharge: 0 });
-    expect(supplyWarning(supply)).toBe('超出补给：下一支作战单位每回合 −1 金');
+    expect(supplyWarning(supply)).toBe('超出补给：下一支作战单位每回合多付 1 金');
     expect(beyondSupply(supply, 'warrior')).toBe(true);
     // a unit that does not fight takes no supply
     expect(beyondSupply(supply, 'settler')).toBe(false);
     setLanguage('en');
-    expect(supplyWarning(supply)).toBe('Beyond supply: the next fighting unit costs −1 gold a turn');
+    expect(supplyWarning(supply)).toBe('Beyond supply: the next fighting unit costs 1 more gold a turn');
   });
 
   it('shows the surcharge above the limit, and what one more unit adds to it', () => {
@@ -65,7 +65,7 @@ describe('the supply on screen', () => {
       over: true,
       surcharge: 3,
     });
-    expect(supplyWarning(supply)).toBe('超出补给：下一支作战单位每回合 −3 金');
+    expect(supplyWarning(supply)).toBe('超出补给：下一支作战单位每回合多付 3 金');
     setLanguage('en');
     expect(supplyOf(army(limit + 2), JIA).text).toBe(`Supply ${limit + 2}/${limit} · −3 gold a turn beyond the limit`);
     expect(supplyView({ limit: 4, used: 5, surcharge: 1 })).toEqual({

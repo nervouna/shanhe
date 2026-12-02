@@ -24,7 +24,7 @@ import { levelEffect, levelName } from './difficulty.ts';
 import { cardLines, hexCard } from './hexCard.ts';
 import type { HexCard, Knowledge } from './hexCard.ts';
 import { standingWith, vassalRoomText } from './diplomacy.ts';
-import { button, el, fill, fillWhen, iconButton, iconOnly, stat } from './dom.ts';
+import { button, el, fill, fillWhen, iconButton, iconOnly, refuse, stat } from './dom.ts';
 import { focusMove, trapIndex } from './focus.ts';
 import { createHost } from './host.ts';
 import type { Host, HostChange, RunReport } from './host.ts';
@@ -53,15 +53,14 @@ import {
   unitName,
   yieldName,
 } from './names.ts';
-import { canPoint, noteDrafts } from './notes.ts';
-import { FOLLOW_MS, followTarget, goTo } from './observer.ts';
-import type { Away } from './observer.ts';
+import { canPoint, keepNotes, noteDrafts, pendingDrafts } from './notes.ts';
+import { createWatcher, followTarget } from './observer.ts';
 import type { NoteOffer } from './notes.ts';
 import { policyOverlay, politiesOverlay, standingName, techOverlay, victoryOverlay } from './overlays.ts';
 import type { OverlayKind, PolicyOverlayState, PolitiesOverlayState } from './overlays.ts';
 import { attackReach, findPath, previewAttack, reachableHexes } from './path.ts';
 import type { Path } from './path.ts';
-import { mainButton } from './pending.ts';
+import { mainButton, peaceWaiting, repeatIdle } from './pending.ts';
 import type { PendingItem, PendingKind } from './pending.ts';
 import { polityPanel as polityPanelNodes } from './polityPanel.ts';
 import {
@@ -70,9 +69,9 @@ import {
   cityZoneAt,
   demandAction,
   pillageAction,
+  placementRefusal,
   politySummary,
   ranking,
-  relationView,
   researchView,
   upgradeView,
 } from './rules.ts';
@@ -305,6 +304,11 @@ const VIEW_SAMPLES = 5;
 /** Observer mode's camera has this many hexes around its target in view once it has moved there. */
 const FOLLOW_RADIUS = 8;
 
+/** True if two camera states show the same view. */
+function sameView(a: ReturnType<Renderer['getCamera']>, b: ReturnType<Renderer['getCamera']>): boolean {
+  return a.x === b.x && a.z === b.z && a.distance === b.distance && a.yaw === b.yaw;
+}
+
 export function createApp(options: AppOptions): App {
   const { root } = options;
   const settings = createSettingsStore(browserStorage());
@@ -369,9 +373,9 @@ export function createApp(options: AppOptions): App {
   let paused = false;
   let speed: (typeof SPEEDS)[number] = 1;
   let observerTimer: number | null = null;
-  /** Observer mode's camera, away at an event, with the timer that brings it back. */
-  let away: (Away<ReturnType<Renderer['getCamera']>> & { readonly timer: number }) | null = null;
-  let cameraReturns = 0;
+  /** The camera as the last frame drew it, and whether that differed from the frame before: it is moving. */
+  let lastCamera: ReturnType<Renderer['getCamera']> | null = null;
+  let cameraMoving = false;
   /** Turns are being run by a caller of {@link App.runTurns}: observer mode's own clock stands still. */
   let automated = false;
   let hoverHex: number | null = null;
@@ -463,7 +467,9 @@ export function createApp(options: AppOptions): App {
     id === null ? undefined : state().units.find((unit) => unit.id === id);
   const siteOf = (zone: number): number => map().zones[zone]?.siteHex ?? -1;
 
-  const showToast = (text: string): void => {
+  /** @param code the reason's code, kept on the toast as `data-reason` after it has left. */
+  const showToast = (text: string, code = ''): void => {
+    toast.dataset.reason = code;
     toast.textContent = text;
     toast.hidden = false;
     if (toastTimer !== null) window.clearTimeout(toastTimer);
@@ -473,24 +479,34 @@ export function createApp(options: AppOptions): App {
   };
 
   /**
-   * Ends the stay of observer mode's camera at an event.
-   *
-   * @param back true to go back to the view it left; false when the observer has taken the camera themselves.
+   * Observer mode's camera at the events (see {@link createWatcher}). The
+   * board is read at each call: another map brings another renderer.
    */
-  const endWatch = (back: boolean): void => {
-    if (away === null) return;
-    window.clearTimeout(away.timer);
-    const { home } = away;
-    away = null;
-    if (!back) return;
-    cameraReturns++;
-    board.renderer.setCamera(home);
+  const watcher = createWatcher<ReturnType<Renderer['getCamera']>>(
+    {
+      view: () => board.renderer.getCamera(),
+      // a paused renderer draws no frame and its camera stands still
+      moving: () => cameraMoving && !board.renderer.paused,
+      goTo(hex) {
+        board.renderer.focusHex(hex, { frame: 'zone' });
+      },
+      restore(view) {
+        board.renderer.setCamera(view);
+      },
+    },
+    { set: (callback, ms) => window.setTimeout(callback, ms), clear: (id) => window.clearTimeout(id) },
+  );
+
+  /** The viewer moves the camera themselves: observer mode does not take it back from there. */
+  const takeCamera = (): void => {
+    watcher.take();
+    // on its way from the next frame on: until it has come to rest, its view is not one to return to
+    cameraMoving = true;
   };
 
   const flyTo = (hex: number): void => {
     if (hex < 0) return;
-    // where the camera goes now is the viewer's choice: it is not taken back from there
-    endWatch(false);
+    takeCamera();
     board.renderer.focusHex(hex);
   };
 
@@ -541,7 +557,7 @@ export function createApp(options: AppOptions): App {
 
   /** The close button of a panel or an overlay. */
   const closeButton = (id: string, onClick: () => void): HTMLButtonElement =>
-    iconOnly('close', t('menu.close'), onClick, { class: 'close', id });
+    iconOnly('close', t('panel.close'), onClick, { class: 'close', id });
 
   /** Puts the tooltip next to a point of the page. The interface is scaled, the pointer is not. */
   const placeTooltip = (clientX: number, clientY: number): void => {
@@ -617,9 +633,15 @@ export function createApp(options: AppOptions): App {
 
   // -------------------------------------------------------- notifications
 
+  /** Turns the peace offer of a polity down for this turn: it leaves the main button, the panel and the notifications. */
+  const declinePeace = (polity: number): void => {
+    notes = notes.filter((note) => note.offer?.kind !== 'peace' || note.offer.from !== polity);
+    host.declinePeace(polity);
+  };
+
   const addNote = (text: () => string, hex: number, offer: NoteOffer | null = null): void => {
     notes.push({ id: nextNoteId++, turn: state().turn, text, hex, offer });
-    if (notes.length > MAX_NOTES) notes = notes.slice(notes.length - MAX_NOTES);
+    notes = keepNotes(notes, MAX_NOTES);
   };
 
   const capitalHex = (polity: number): number => {
@@ -642,21 +664,12 @@ export function createApp(options: AppOptions): App {
    * Observer mode's camera follows the action: it goes to where a city fell,
    * or else where a war began, close enough to show the city and its land,
    * stays a moment and goes back to the view it left. Returns the hex it
-   * went to, or -1.
+   * went to, or -1: also while the observer is moving the camera themselves,
+   * which is then left to them.
    */
   const followEvents = (events: readonly GameEvent[]): number => {
     const hex = followTarget(events, siteOf, capitalHex);
-    if (hex < 0) return -1;
-    if (away !== null) window.clearTimeout(away.timer);
-    const next = goTo(away, hex, board.renderer.getCamera());
-    board.renderer.focusHex(hex, { frame: 'zone' });
-    away = {
-      ...next,
-      timer: window.setTimeout(() => {
-        endWatch(true);
-      }, FOLLOW_MS),
-    };
-    return hex;
+    return hex >= 0 && watcher.follow(hex) ? hex : -1;
   };
 
   // --------------------------------------------------------------- scene
@@ -936,10 +949,23 @@ export function createApp(options: AppOptions): App {
     }
     if (placing !== null) {
       const { city, improvement, hexes } = placing;
-      placing = null;
-      if (hexes.includes(hex)) {
-        act({ type: 'queueBuild', polity: player(), city, item: { kind: 'improvement', improvement, hex } });
+      const action: Action = { type: 'queueBuild', polity: player(), city, item: { kind: 'improvement', improvement, hex } };
+      if (!hexes.includes(hex)) {
+        // not a hex it can go on: it says why, and the improvement still waits for its hex
+        const reason = placementRefusal(state(), city, improvement, hex) ?? 'ground';
+        const text =
+          reason === 'outside'
+            ? t('place.outside', { city: cityName(map(), city) })
+            : reason === 'city'
+              ? t('place.city')
+              : reason === 'ground'
+                ? t('place.ground', { improvement: improvementName(improvement) })
+                : rejectText(reason);
+        showToast(text, reason);
+        return;
       }
+      placing = null;
+      act(action);
       refresh();
       return;
     }
@@ -1137,17 +1163,16 @@ export function createApp(options: AppOptions): App {
       notesBox,
       ...notes.map((note) => {
         const row = el('div', { class: 'panel note', data: { note: note.id } });
-        row.append(
-          button(note.text(), () => {
-            flyTo(note.hex);
-          }, { class: 'note-text' }),
-        );
+        const text = button(note.text(), () => {
+          flyTo(note.hex);
+        }, { class: 'note-text' });
+        row.append(text);
         const { offer } = note;
         if (offer !== null) {
           const answer = (accept: boolean): void => {
             if (offer.kind === 'offer') act({ type: 'respond', polity: player(), offer: offer.id, accept });
             else if (accept) act({ type: 'makePeace', polity: player(), target: offer.from });
-            else host.declinePeace(offer.from);
+            else declinePeace(offer.from);
             // a deal the rules refused for want of gold still waits, and so does its notification
             const waits = offer.kind === 'offer' && state().offers.some((entry) => entry.id === offer.id);
             if (!waits) notes = notes.filter((other) => other.id !== note.id);
@@ -1155,7 +1180,13 @@ export function createApp(options: AppOptions): App {
           };
           row.dataset.offerKind = offer.kind;
           // the rules take "accept" even when nothing can come of it: the button says why instead
-          const obstacle = offer.kind === 'offer' ? offerObstacle(state(), offer.id) : null;
+          const obstacle =
+            offer.kind === 'offer'
+              ? offerObstacle(state(), offer.id)
+              : check(state(), { type: 'makePeace', polity: player(), target: offer.from });
+          // the reason stands under the text of the notification, where there is room for it
+          if (obstacle !== null) text.append(el('span', { class: 'reason', text: rejectText(obstacle) }));
+          row.dataset.refused = obstacle ?? '';
           row.append(
             button(t('note.accept'), () => {
               answer(true);
@@ -1163,7 +1194,6 @@ export function createApp(options: AppOptions): App {
               class: 'accent',
               data: { offer: 'accept', refused: obstacle ?? '' },
               disabled: host.busy || obstacle !== null,
-              ...(obstacle === null ? {} : { title: rejectText(obstacle) }),
             }),
             button(t('note.decline'), () => {
               answer(false);
@@ -1220,10 +1250,10 @@ export function createApp(options: AppOptions): App {
     const actions = el('div', { class: 'actions' });
     const add = (name: string, label: string, action: Action & { unit: number }, sign: IconName): void => {
       const reason = check(state(), action);
-      const props = { data: { action: name }, disabled: reason !== null || host.busy, ...(reason === null ? {} : { title: rejectText(reason) }) };
-      actions.append(iconButton(sign, label, () => {
+      const node = iconButton(sign, label, () => {
         unitAction(action);
-      }, props));
+      }, { data: { action: name }, disabled: reason !== null || host.busy });
+      actions.append(refuse(node, reason, reason === null ? null : rejectText(reason)));
     };
     if (def.strength > 0) add('fortify', t('action.fortify'), { type: 'fortify', polity: me, unit: unit.id }, 'fortify');
     add('sleep', t('action.sleep'), { type: 'sleep', polity: me, unit: unit.id }, 'sleep');
@@ -1282,21 +1312,21 @@ export function createApp(options: AppOptions): App {
         'div',
         { class: 'option-row' },
         node,
-        button(t('city.buy', { gold: buyCostOf(state(), zone, option.item) }), () => {
-          act(action);
-          refresh();
-        }, {
-          class: 'buy',
-          data: { buy: key },
-          disabled: refused !== null || host.busy,
-          ...(refused === null ? {} : { title: rejectText(refused) }),
-        }),
+        refuse(
+          button(t('city.buy', { gold: buyCostOf(state(), zone, option.item) }), () => {
+            act(action);
+            refresh();
+          }, { class: 'buy', data: { buy: key }, disabled: refused !== null || host.busy }),
+          refused,
+          refused === null ? null : rejectText(refused),
+        ),
       );
     };
     const strikes = city.buildings.some((id) => BUILDINGS[id].airStrike);
     const strike = strikes ? strikeTargets(state(), zone) : { hexes: [], unseen: false };
     const strikeHexes = strike.hexes;
     const aiming = striking !== null && striking.city === zone;
+    const noStrike = !strikes ? null : city.airStruck ? 'alreadyStruck' : strikeHexes.length > 0 ? null : strike.unseen ? 'unseen' : 'noTarget';
 
     const header = el(
       'header',
@@ -1405,27 +1435,28 @@ export function createApp(options: AppOptions): App {
       yieldsRow,
       capitalRow,
       strikes &&
-        button(t('city.airStrike'), () => {
-          striking = aiming ? null : { city: zone, hexes: strikeHexes };
-          placing = null;
-          clearHover();
-          refresh();
-        }, {
-          id: 'city-airstrike',
-          class: aiming ? 'active' : '',
-          data: { targets: strikeHexes.length, unseen: Number(strike.unseen) },
-          disabled: host.busy || strikeHexes.length === 0,
-          ...(city.airStruck
-            ? { title: rejectText('alreadyStruck') }
-            : strikeHexes.length === 0
-              ? { title: rejectText(strike.unseen ? 'unseen' : 'noTarget') }
-              : {}),
-        }),
+        refuse(
+          button(t('city.airStrike'), () => {
+            striking = aiming ? null : { city: zone, hexes: strikeHexes };
+            placing = null;
+            clearHover();
+            refresh();
+          }, {
+            id: 'city-airstrike',
+            class: aiming ? 'active' : '',
+            data: { targets: strikeHexes.length, unseen: Number(strike.unseen) },
+            disabled: host.busy || strikeHexes.length === 0,
+          }),
+          strikeHexes.length === 0 ? noStrike : null,
+          strikeHexes.length === 0 && noStrike !== null ? rejectText(noStrike) : null,
+        ),
       el('h3', { text: t('city.focus') }),
       focusRow,
       el('h3', { text: t('city.queue') }),
       queueList,
       repeatSwitch,
+      // on, with an empty queue: the last item cannot be built again, and the city asks for a project
+      repeatIdle(city) && el('div', { class: 'reason', id: 'repeat-idle', text: t('city.repeatIdle') }),
       group(t('city.units'), 'build-units', [
         // one more fighting unit would stand beyond the supply limit: what that costs
         warning !== null && fighting > 0
@@ -1693,7 +1724,7 @@ export function createApp(options: AppOptions): App {
   };
 
   const enterGame = (): void => {
-    endWatch(false);
+    takeCamera();
     screen = state().result === null ? 'game' : 'end';
     select(null);
     cityPanel = null;
@@ -1713,6 +1744,8 @@ export function createApp(options: AppOptions): App {
     // a game that is continued brings back what the player remembered of the board
     memory = sightOf(state()) === null ? null : readMemory(board.source, state());
     look();
+    // what waited for an answer when the game was stored waits again: a loaded game has no events to tell of it
+    for (const draft of pendingDrafts(state(), sightOf(state()), state)) addNote(draft.text, draft.hex, draft.offer);
     if (state().result === null) save();
     // the game opens on the player's capital with its zone in view; an observer sees the whole map
     const home = observing() ? -1 : capitalHex(player());
@@ -1724,7 +1757,7 @@ export function createApp(options: AppOptions): App {
   };
 
   const leaveGame = (): void => {
-    endWatch(false);
+    takeCamera();
     host.reset();
     screen = 'start';
     chosenNation = null;
@@ -2234,8 +2267,11 @@ export function createApp(options: AppOptions): App {
       return host.busy;
     },
     act,
+    get declined() {
+      return host.declined;
+    },
     declinePeace(polity) {
-      host.declinePeace(polity);
+      declinePeace(polity);
     },
     refresh,
     flyTo,
@@ -2272,12 +2308,14 @@ export function createApp(options: AppOptions): App {
     if (striking !== null && cityPanel !== striking.city) striking = null;
     if (cityPanel === null) trade.clear(appView);
     if (polityPanel !== null && s.polities[polityPanel]?.alive !== true) polityPanel = null;
+    // a peace offer has its notification for as long as the main button and the panel ask about it
+    const waiting = peaceWaiting(s, host.declined);
     notes = notes.filter((note) => {
       const { offer } = note;
       if (offer === null) return s.turn - note.turn < NOTE_TURNS;
       // a note with an answer stays for as long as the offer stands
       if (offer.kind === 'offer') return s.offers.some((entry) => entry.id === offer.id);
-      return relationView(s, me, offer.from).kind === 'war' && s.turn - note.turn < NOTE_TURNS;
+      return waiting.includes(offer.from);
     });
     if (s.result !== null && screen === 'game') {
       screen = 'end';
@@ -2365,7 +2403,7 @@ export function createApp(options: AppOptions): App {
     };
 
     canvas.addEventListener('pointerdown', (event) => {
-      endWatch(false);
+      takeCamera();
       // a second finger makes it a pinch or a twist: no tap, no long press
       const second = press !== null && press.pointer !== event.pointerId;
       endPress();
@@ -2440,7 +2478,7 @@ export function createApp(options: AppOptions): App {
     }, { signal });
     canvas.addEventListener('wheel', () => {
       hideCard();
-      endWatch(false);
+      takeCamera();
     }, { signal, passive: true });
 
     minimap = createMinimap(board.map, (hex) => {
@@ -2451,12 +2489,16 @@ export function createApp(options: AppOptions): App {
     const stopFrames = renderer.onFrame(() => {
       const camera = renderer.getCamera();
       small.setCamera(camera.x, camera.z);
+      cameraMoving = lastCamera !== null && !sameView(lastCamera, camera);
+      lastCamera = camera;
     });
     const unsubscribe = host.subscribe(onChange);
     // a new board has a new renderer: quality, language and animation speed go onto it
     applySettings();
     boardState = null;
     lastState = null;
+    lastCamera = null;
+    cameraMoving = false;
     playToken++;
     animating = false;
     detach = () => {
@@ -2482,7 +2524,7 @@ export function createApp(options: AppOptions): App {
   async function startGame(start: StartOptions = {}): Promise<void> {
     const wanted: MapSource | undefined = start.map === undefined ? undefined : start.map === 'fixture' ? 'fixture' : 'file';
     // the camera of the game that ends is not brought back: its renderer may be gone by then
-    endWatch(false);
+    takeCamera();
     hideCard();
     if (wanted !== undefined && wanted !== board.source) {
       if (observerTimer !== null) window.clearTimeout(observerTimer);
@@ -2568,6 +2610,8 @@ export function createApp(options: AppOptions): App {
     'keydown',
     (event) => {
       if (hidden || typing(event) || screen !== 'game') return;
+      // Q and E turn the camera (the renderer's own keys): the observer has taken it
+      if (event.code === 'KeyQ' || event.code === 'KeyE') takeCamera();
       if ((event.key === 'Enter' || event.key === ' ') && onControl()) return;
       if (event.key === 'Enter') {
         // Enter is the main button wherever the mouse left the focus, and only once per press
@@ -2662,7 +2706,7 @@ export function createApp(options: AppOptions): App {
         polity: polityPanel,
         selectedUnit: selection,
         busy: host.busy,
-        observer: screen === 'game' && observing() ? { paused, speed, watching: away?.hex ?? null, returns: cameraReturns } : null,
+        observer: screen === 'game' && observing() ? { paused, speed, watching: watcher.watching, returns: watcher.returns } : null,
         mainButton: { kind: current.kind, label: current.label },
         notifications: notes.length,
         map: board.source,
