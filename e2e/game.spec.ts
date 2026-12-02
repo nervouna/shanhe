@@ -9,6 +9,7 @@
  * another window size than the configuration's.
  */
 
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -353,7 +354,9 @@ test('a player game: research, policies, a trade route, an offer and twelve turn
       expect((await ui()).panel).toBe('polity');
       const from = (await ui()).polity;
       await expect(page.locator('#polity-offers .offer').first()).toBeVisible();
-      await expect(page.locator('#polity-controls .control').first()).toBeVisible();
+      // a peace offer is answered in its row: a war has no other control, and no second peace button while the offer waits
+      if (kind === 'peace') await expect(page.locator('#polity-controls .control')).toHaveCount(0);
+      else await expect(page.locator('#polity-controls .control').first()).toBeVisible();
       if (done.offers === 0) await capture(page, 'diplomacy');
       const offer = await page.evaluate(
         (polity) => window.__shanhe?.state.offers.find((entry) => entry.from === polity) ?? null,
@@ -582,6 +585,9 @@ test('nation select shows a kit, a unique unit is in the build menu, and the set
   await expect(page.locator('#nations .nation[data-major="1"]')).toHaveCount(12);
   await expect(page.locator('#kit-card')).toHaveCount(0);
 
+  // a leader who goes by the name of the figure behind them has it once
+  await page.click('[data-nation="qingtang"]');
+  await expect(page.locator('#kit-card [data-kit="leader"] .kit-name')).toHaveText('唃厮啰');
   await page.click('[data-nation="qi"]');
   expect((await ui()).kit).toEqual({ nation: 'qi', where: 'start' });
   const card = page.locator('#kit-card');
@@ -835,6 +841,214 @@ test('the main button names a newly built unit before the city that built it', a
   expect(errors).toEqual([]);
 });
 
+/** A save as the file holds it, as far as these tests change it. */
+interface SaveData {
+  turn: number;
+  nextId: number;
+  offers: Record<string, unknown>[];
+  relations: Record<string, { a: number; b: number; atWar: boolean; since: number; offerA: number; offerB: number }>;
+  polities: { gold: number }[];
+}
+
+/** Exports the game from the menu, lets `change` edit the save, and imports the result through the menu's file input. */
+async function reimport(page: Page, change: (save: SaveData) => void): Promise<void> {
+  await page.click('#menu-button');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#menu-export')]);
+  const save = JSON.parse(await readFile(await download.path(), 'utf8')) as SaveData;
+  change(save);
+  await page.setInputFiles('#import-file', { name: 'edited.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(save)) });
+  await page.waitForFunction((turn) => window.__shanhe?.state.turn === turn && window.__shanhe.ui.panel === null, save.turn);
+}
+
+/** The fixture's polities by index. */
+const YI = 1;
+const DING = 3;
+
+/** Yi proposes open borders; Ding, at war with the player (Jia) for twelve turns, offered peace last turn. */
+function withOffers(save: SaveData): void {
+  save.turn = Math.max(save.turn, 14);
+  save.relations[`0:${DING}`] = { a: 0, b: DING, atWar: true, since: save.turn - 12, offerA: 0, offerB: save.turn - 1 };
+  save.offers.push({ id: save.nextId, type: 'agreement', from: YI, to: 0, turn: save.turn, agreement: 'openBorders' });
+  save.nextId += 1;
+}
+
+test('a game that is imported or continued has a notification for every proposal and peace offer that waits', async ({ page }) => {
+  const errors = collectErrors(page);
+  await open(page, '/?map=fixture&render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'jia', seed: 1, map: 'fixture' }));
+  const waiting = () =>
+    page.evaluate(() => {
+      const handle = window.__shanhe;
+      if (handle === undefined) throw new Error('window.__shanhe is not set');
+      return {
+        notifications: handle.ui.notifications,
+        kinds: [...document.querySelectorAll<HTMLElement>('#notifications .note')].map((note) => note.dataset.offerKind ?? ''),
+        answers: document.querySelectorAll('#notifications .note [data-offer="accept"]').length,
+        offers: handle.state.offers.length,
+      };
+    });
+  expect(await waiting()).toEqual({ notifications: 0, kinds: [], answers: 0, offers: 0 });
+  await reimport(page, withOffers);
+  const imported = { notifications: 2, kinds: ['offer', 'peace'], answers: 2, offers: 1 };
+  expect(await waiting()).toEqual(imported);
+  // the import was stored: after a reload, Continue brings the game back, and the two notifications with it
+  await open(page, '/?map=fixture&render=off');
+  await page.click('#continue');
+  expect(await page.evaluate(() => window.__shanhe?.ui.screen)).toBe('game');
+  expect(await waiting()).toEqual(imported);
+  // they answer as the ones the events made: accepting the proposal signs the agreement
+  await page.click('#notifications .note[data-offer-kind="offer"] [data-offer="accept"]');
+  expect(await page.evaluate(() => window.__shanhe?.state.agreements.filter((entry) => entry.kind === 'openBorders').length)).toBe(1);
+  expect((await waiting()).kinds).not.toContain('offer');
+  expect(errors).toEqual([]);
+});
+
+test('a peace offer is one row of the panel, and a declined one leaves the panel, the notifications and the main button', async ({ page }) => {
+  const errors = collectErrors(page);
+  await open(page, '/?map=fixture&render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'jia', seed: 1, map: 'fixture' }));
+  await reimport(page, withOffers);
+  const atWar = (): Promise<boolean | undefined> => page.evaluate((key) => window.__shanhe?.state.relations[key]?.atWar, `0:${DING}`);
+  const kinds = (): Promise<string[]> =>
+    page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#notifications .note')].map((note) => note.dataset.offerKind ?? ''));
+  await page.click(`#majors .major[data-polity="${DING}"]`);
+  expect(await page.evaluate(() => window.__shanhe?.ui.polity)).toBe(DING);
+  const row = page.locator('#polity-offers .offer[data-offer="peace"]');
+  const peaceButton = page.locator('#polity-controls [data-control="makePeace"]');
+  // the offer is answered in its row; nothing else in the panel says "make peace"
+  await expect(row).toHaveCount(1);
+  await expect(row.locator('[data-answer="accept"]')).toBeEnabled();
+  await expect(peaceButton).toHaveCount(0);
+  await expect(page.locator('#polity-panel').getByText('议和', { exact: true })).toHaveCount(1);
+  expect(await kinds()).toEqual(['offer', 'peace']);
+
+  await row.locator('[data-answer="decline"]').click();
+  // declined: no row with live buttons, no notification; the war goes on and peace can still be made by its button
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('#polity-offers')).toHaveCount(0);
+  expect(await kinds()).toEqual(['offer']);
+  expect(await atWar()).toBe(true);
+  await expect(peaceButton).toHaveCount(1);
+  await expect(page.locator('#polity-panel').getByText('议和', { exact: true })).toHaveCount(1);
+  // the main button goes round everything that waits: the other nation's proposal is among it, the declined offer is not
+  await page.click('#polity-close');
+  const asked: string[] = [];
+  for (let press = 0; press < 12; press++) {
+    asked.push(await page.evaluate(() => window.__shanhe?.ui.mainButton.kind ?? ''));
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+  }
+  expect(asked).toContain('offer');
+  expect(asked).not.toContain('peace');
+  expect(asked).not.toContain('nextTurn');
+
+  // the same from the notification: the row leaves the panel with it
+  await reimport(page, () => undefined);
+  await page.click(`#majors .major[data-polity="${DING}"]`);
+  await expect(row).toHaveCount(1);
+  await page.click('#notifications .note[data-offer-kind="peace"] [data-offer="decline"]');
+  await expect(row).toHaveCount(0);
+  expect(await kinds()).toEqual(['offer']);
+  // and the one button that is left makes the peace
+  await expect(peaceButton).toBeEnabled();
+  await peaceButton.click();
+  expect(await atWar()).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+/**
+ * The disabled controls on screen that carry a refusal, each with the reason
+ * as the page shows it without a pointer: in the control, or in the row of
+ * the notification or proposal it answers. `hoverOnly` lists the disabled
+ * controls whose only word is a tooltip.
+ */
+async function refusals(page: Page): Promise<{ refused: Record<string, string>; hoverOnly: string[] }> {
+  return page.evaluate(() => {
+    const refused: Record<string, string> = {};
+    const hoverOnly: string[] = [];
+    const visible = (node: Element): boolean => node.getClientRects().length > 0;
+    const name = (node: HTMLElement): string =>
+      node.id !== '' ? `#${node.id}` : Object.entries(node.dataset).map(([key, value]) => `${key}=${value ?? ''}`).join(',');
+    for (const node of document.querySelectorAll<HTMLButtonElement>('#ui button:disabled')) {
+      if (!visible(node)) continue;
+      const home = node.closest<HTMLElement>('.note, .offer') ?? node;
+      const reason = home.querySelector<HTMLElement>('.reason');
+      const shown = reason !== null && visible(reason) ? (reason.textContent ?? '').trim() : '';
+      if ((node.dataset.refused ?? '') !== '') refused[name(node)] = shown;
+      // an icon's tooltip is its name; a node of the tech tree shows what it waits for by its place and its lines
+      else if (node.title !== '' && !node.classList.contains('icon-only') && !node.classList.contains('tech')) hoverOnly.push(name(node));
+      if ((node.dataset.refused ?? '') !== '' && node.title !== '' && !node.classList.contains('icon-only')) hoverOnly.push(name(node));
+    }
+    return { refused, hoverOnly };
+  });
+}
+
+test('a disabled control says why on the page: unit actions, buy buttons, policy cards and a proposal nothing can come of', async ({ page }) => {
+  const errors = collectErrors(page);
+  await open(page, '/?map=fixture&render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'jia', seed: 1, map: 'fixture' }));
+  const main = (): Promise<string> => page.evaluate(() => window.__shanhe?.ui.mainButton.kind ?? '');
+
+  // the treasury is empty on the first turn: nothing can be bought, and every buy button says so
+  expect(await main()).toBe('city');
+  await page.keyboard.press('Enter');
+  const buys = await page.locator('#city-panel button.buy').count();
+  expect(buys).toBeGreaterThan(0);
+  let seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  expect(Object.keys(seen.refused).filter((key) => key.startsWith('buy='))).toHaveLength(buys);
+  for (const [key, reason] of Object.entries(seen.refused)) expect(reason, key).toBe('金钱不足');
+  await expect(page.locator('#city-panel [data-buy="unit:warrior"]')).toHaveAttribute('data-refused', 'notEnoughGold');
+  await page.click('#city-panel [data-build="unit:warrior"]');
+  await page.click('#city-close');
+
+  // the warrior is built; a unit that is fortified cannot be fortified again
+  for (let turn = 0; turn < 40 && (await main()) !== 'unit'; turn++) await page.evaluate(() => window.__shanhe?.endTurn());
+  expect(await main()).toBe('unit');
+  for (let guard = 0; guard < 12 && (await main()) === 'unit'; guard++) {
+    await page.keyboard.press('Enter');
+    await page.click('#selection [data-action="fortify"]');
+  }
+  const fortify = page.locator('#selection [data-action="fortify"]');
+  await expect(fortify).toBeDisabled();
+  await expect(fortify).toHaveAttribute('data-refused', 'alreadyFortified');
+  seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  expect(seen.refused['action=fortify,refused=alreadyFortified']).toBe('已处于该状态');
+  await page.keyboard.press('Escape');
+
+  // every card that cannot be unlocked says whether it waits for culture or for its era
+  await page.keyboard.press('p');
+  const locked = await page.locator('.policy-card[data-status="locked"]').count();
+  expect(locked).toBeGreaterThan(12);
+  seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  const reasons = Object.entries(seen.refused).filter(([key]) => key.startsWith('policy='));
+  expect(reasons).toHaveLength(locked);
+  for (const [key, reason] of reasons) expect(['文化不足', '时代未到'], key).toContain(reason);
+  expect(reasons.map(([, reason]) => reason)).toContain('时代未到');
+  await page.keyboard.press('Escape');
+
+  // Yi's proposal of open borders meets a war with Yi: accepting comes to nothing, and both places to answer say why
+  await reimport(page, (save) => {
+    withOffers(save);
+    save.relations[`0:${YI}`] = { a: 0, b: YI, atWar: true, since: save.turn - 1, offerA: 0, offerB: 0 };
+  });
+  const note = page.locator('#notifications .note[data-offer-kind="offer"]');
+  await expect(note.locator('[data-offer="accept"]')).toBeDisabled();
+  await expect(note.locator('[data-offer="decline"]')).toBeEnabled();
+  await expect(note).toHaveAttribute('data-refused', 'atWar');
+  seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  expect(seen.refused['offer=accept,refused=atWar']).toBe('双方正在交战');
+  await page.click(`#majors .major[data-polity="${YI}"]`);
+  await expect(page.locator('#polity-offers .offer[data-refused="atWar"] .reason')).toHaveText('双方正在交战');
+  // the war with Yi is one turn old: the peace button says so
+  await expect(page.locator('#polity-controls [data-control="makePeace"] .reason')).not.toBeEmpty();
+  expect((await refusals(page)).hoverOnly).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 /** Points of the page, one for each hex of the list that is on the canvas and under no part of the interface. */
 async function hexPoints(page: Page, hexes: readonly number[]): Promise<Record<number, { x: number; y: number }>> {
   return page.evaluate((wanted) => {
@@ -858,6 +1072,250 @@ async function hexPoints(page: Page, hexes: readonly number[]): Promise<Record<n
     return points;
   }, hexes);
 }
+
+test('a settler built in play has its free city sites marked while it is selected, and founds a city on one', async ({ page }) => {
+  const errors = collectErrors(page);
+  // the real map: Beihai lies next to the unsettled north. Nothing is drawn: the game is played by its controls
+  await open(page, '/?render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'beihai', seed: 1 }));
+  const look = () =>
+    page.evaluate(() => {
+      const handle = window.__shanhe;
+      if (handle === undefined) throw new Error('window.__shanhe is not set');
+      const { state, ui } = handle;
+      const settler = state.units.find((unit) => unit.owner === state.player && unit.type === 'settler');
+      const selected = state.units.find((unit) => unit.id === ui.selectedUnit);
+      // every city site a settler could found a city on now: an empty site of wasteland nobody has settled
+      const free = state.map.zones.flatMap((zone, index) => (state.zoneOwner[index] === -1 && state.cities[index] === null ? [zone.siteHex] : []));
+      return {
+        turn: state.turn,
+        alive: state.polities[state.player]?.alive === true,
+        main: ui.mainButton.kind,
+        settler: settler === undefined ? null : { id: settler.id, hex: settler.hex },
+        selected: selected === undefined ? null : { id: selected.id, type: selected.type },
+        sites: ui.settleSites,
+        free,
+        cities: state.cities.filter((city) => city !== null && city.owner === state.player).length,
+      };
+    });
+  /** Answers what the main button asks until it asks for nothing more, or until the settler is the selected piece. */
+  const attend = async (): Promise<void> => {
+    for (let guard = 0; guard < 40; guard++) {
+      const now = await look();
+      if (now.main === 'unit') {
+        await page.keyboard.press('Enter');
+        if ((await look()).selected?.type === 'settler') return;
+        await page.click('#selection [data-action="sleep"]');
+      } else if (now.main === 'city') {
+        await page.keyboard.press('Enter');
+        // the settler as soon as the era allows it; until then a building, or else a warrior
+        const wanted = ['#build-units [data-build="unit:settler"]', '#build-buildings button.option', '#build-units [data-build="unit:warrior"]'];
+        for (const selector of wanted) {
+          const option = page.locator(selector).first();
+          if ((await option.count()) === 0) continue;
+          await option.click();
+          break;
+        }
+        await page.click('#city-close');
+      } else if (now.main === 'research') {
+        await page.keyboard.press('Enter');
+        await page.locator('#tech-tree .tech[data-status="open"]').first().click();
+      } else return;
+    }
+    throw new Error('the main button never ran out of units, cities and research');
+  };
+  const endTurn = (): Promise<unknown> => page.evaluate(() => window.__shanhe?.endTurn());
+
+  // play until the capital has built a settler and the main button has brought it up
+  let now = await look();
+  for (let turn = 0; turn < 70; turn++) {
+    await attend();
+    now = await look();
+    if (now.selected?.type === 'settler') break;
+    expect(now.alive, `Beihai fell on turn ${now.turn}`).toBe(true);
+    await endTurn();
+  }
+  console.log(`settler flow: a settler on turn ${now.turn}, ${now.sites?.length ?? 0} of ${now.free.length} free sites marked`);
+  expect(now.selected?.type, 'no settler was built in 70 turns').toBe('settler');
+  const settler = now.selected?.id ?? -1;
+
+  // the hints: free sites in its reach, the quickest first, and each one a site the rules would let it settle
+  const sites = now.sites ?? [];
+  expect(sites.length).toBeGreaterThan(0);
+  expect(sites.length).toBeLessThanOrEqual(8);
+  for (const site of sites) expect(now.free, `site ${site.hex}`).toContain(site.hex);
+  expect(sites.map((site) => site.turns)).toEqual([...sites.map((site) => site.turns)].sort((a, b) => a - b));
+  const target = sites[0];
+  if (target === undefined) throw new Error('no site');
+  expect(target.turns).toBeGreaterThan(0);
+  // away from a site it cannot settle, and the button says so
+  const settle = page.locator('#selection [data-action="settle"]');
+  await expect(settle).toBeDisabled();
+  await expect(settle).toHaveAttribute('data-refused', 'notASettleSite');
+  await expect(settle.locator('.reason')).not.toBeEmpty();
+
+  // a right click on the nearest site sends it there
+  await page.evaluate((hex) => window.__shanhe?.render.renderer.focusHex(hex, { immediate: true }), target.hex);
+  const point = (await hexPoints(page, [target.hex]))[target.hex];
+  if (point === undefined) throw new Error('the site is not on screen');
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  for (let turn = 0; turn < target.turns + 6 && now.settler?.hex !== target.hex; turn++) {
+    await endTurn();
+    now = await look();
+    expect(now.settler, `the settler was lost on turn ${now.turn}`).not.toBeNull();
+  }
+  expect(now.settler).toEqual({ id: settler, hex: target.hex });
+
+  // it has arrived: the site it stands on is the first hint, no turns away, and the button founds the city
+  for (let guard = 0; guard < 40 && (await look()).selected?.id !== settler; guard++) await attend();
+  now = await look();
+  expect(now.selected).toEqual({ id: settler, type: 'settler' });
+  expect(now.sites?.[0]).toEqual({ hex: target.hex, turns: 0 });
+  await expect(settle).toBeEnabled();
+  await settle.click();
+  const after = await page.evaluate((hex) => {
+    const state = window.__shanhe?.state;
+    const zone = state?.map.zones.findIndex((entry) => entry.siteHex === hex) ?? -1;
+    return { owner: state?.cities[zone]?.owner, player: state?.player, zoneOwner: state?.zoneOwner[zone] };
+  }, target.hex);
+  expect(after.owner).toBe(after.player);
+  expect(after.zoneOwner).toBe(after.player);
+  now = await look();
+  expect(now.cities).toBeGreaterThan(1);
+  expect(now.settler).toBeNull();
+  expect(now.sites).toBeNull();
+  expect(now.free).not.toContain(target.hex);
+  expect(errors).toEqual([]);
+});
+
+test('a city on repeat whose last item cannot be built again asks for a project and says there is nothing to repeat', async ({ page }) => {
+  const errors = collectErrors(page);
+  await open(page, '/?map=fixture&render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'jia', seed: 1, map: 'fixture' }));
+  // Jia knows how to fortify, and its capital has the production stored to finish what it is given
+  await reimport(page, (save) => {
+    const jia = save.polities[0] as unknown as { techs: string[]; research: string | null };
+    if (!jia.techs.includes('fortification')) jia.techs.push('fortification');
+    const cities = (save as unknown as { cities: ({ owner: number; progress: number } | null)[] }).cities;
+    for (const city of cities) if (city !== null && city.owner === 0) city.progress = 100_000;
+  });
+  const capital = () =>
+    page.evaluate(() => {
+      const handle = window.__shanhe;
+      if (handle === undefined) throw new Error('window.__shanhe is not set');
+      const { state, ui } = handle;
+      const city = state.cities[state.polities[state.player]?.capital ?? -1];
+      return { queue: city?.queue ?? [], repeat: city?.repeat, buildings: city?.buildings.length ?? -1, main: ui.mainButton.kind, turn: state.turn };
+    });
+  expect((await capital()).main).toBe('city');
+  await page.keyboard.press('Enter');
+  const building = page.locator('#build-buildings button.option').first();
+  const key = await building.getAttribute('data-build');
+  await building.click();
+  await page.click('#city-repeat');
+  const before = await capital();
+  expect(before.repeat).toBe(true);
+  expect(before.main).not.toBe('city');
+  expect(before.queue).toHaveLength(1);
+  await expect(page.locator('#repeat-idle')).toHaveCount(0);
+  await page.click('#city-close');
+
+  await page.evaluate(() => window.__shanhe?.endTurn());
+  // built: the city has the building, cannot build it again, and its queue is empty with the switch still on
+  const after = await capital();
+  expect(after).toMatchObject({ turn: before.turn + 1, queue: [], repeat: true, buildings: before.buildings + 1 });
+  // it asks like any other city, and its panel says why the switch did nothing
+  expect(after.main).toBe('city');
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.__shanhe?.ui.panel)).toBe('city');
+  await expect(page.locator('#city-repeat')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#repeat-idle')).toHaveText('没有可重复的项目');
+  await expect(page.locator(`#build-buildings [data-build="${key}"]`)).toHaveCount(0);
+  // a unit can be repeated: the line goes, and the city stops asking
+  await page.click('#city-panel [data-build="unit:warrior"]');
+  await expect(page.locator('#repeat-idle')).toHaveCount(0);
+  await page.click('#city-close');
+  expect((await capital()).main).not.toBe('city');
+  expect(errors).toEqual([]);
+});
+
+test('placing an improvement: a hex it cannot go on says why and the choice goes on; the panels close by "Close"', async ({ page }) => {
+  const errors = collectErrors(page);
+  await open(page, '/?map=fixture&render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'jia', seed: 1, map: 'fixture' }));
+  // Jia knows Farming: the capital can lay out farms
+  await reimport(page, (save) => {
+    const techs = (save.polities[0] as unknown as { techs: string[] }).techs;
+    if (!techs.includes('farming')) techs.push('farming');
+  });
+  const look = () =>
+    page.evaluate(() => {
+      const handle = window.__shanhe;
+      if (handle === undefined) throw new Error('window.__shanhe is not set');
+      const { state, ui } = handle;
+      const zone = state.polities[state.player]?.capital ?? -1;
+      const toast = document.querySelector<HTMLElement>('#toast');
+      return {
+        targeting: ui.targeting,
+        queue: state.cities[zone]?.queue.length ?? -1,
+        site: state.map.zones[zone]?.siteHex ?? -1,
+        mine: [...state.map.zone].flatMap((entry, hex) => (entry === zone ? [hex] : [])),
+        reason: toast?.dataset.reason ?? '',
+        said: toast?.textContent ?? '',
+      };
+    });
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.__shanhe?.ui.panel)).toBe('city');
+  await expect(page.locator('#city-close')).toHaveAttribute('title', '关闭');
+  await expect(page.locator('#city-close')).toHaveAttribute('aria-label', '关闭');
+  await page.click('#build-improvements [data-build="improvement:farm"]');
+  const start = await look();
+  expect(start).toMatchObject({ targeting: 'improvement', queue: 0, reason: '' });
+
+  // the city's own hex takes no farm: the click says why, queues nothing and leaves the farm waiting for its hex
+  const points = await hexPoints(page, start.mine);
+  const onSite = points[start.site];
+  if (onSite === undefined) throw new Error('the capital is not in view');
+  await page.mouse.click(onSite.x, onSite.y);
+  const refused = await look();
+  expect(refused).toMatchObject({ targeting: 'improvement', queue: 0, reason: 'city', said: '城市所在的地块' });
+  await expect(page.locator('#build-improvements [data-build="improvement:farm"]')).toHaveClass(/active/);
+  // hex after hex of the zone: every one that is refused keeps the choice going, and the first that is taken ends it
+  let placed = -1;
+  for (const [hex, point] of Object.entries(points)) {
+    if (Number(hex) === start.site) continue;
+    await page.mouse.click(point.x, point.y);
+    const now = await look();
+    if (now.queue === 1) {
+      placed = Number(hex);
+      expect(now.targeting).toBe('select');
+      break;
+    }
+    expect(now, `hex ${hex}`).toMatchObject({ targeting: 'improvement', queue: 0, reason: 'ground', said: '这块地不能修建农田' });
+  }
+  expect(placed).toBeGreaterThanOrEqual(0);
+  expect(
+    await page.evaluate(() => {
+      const state = window.__shanhe?.state;
+      return state?.cities[state.polities[state.player]?.capital ?? -1]?.queue[0];
+    }),
+  ).toEqual({ kind: 'improvement', improvement: 'farm', hex: placed });
+
+  // the × of a panel says what it does, in both languages
+  await page.click(`#majors .major[data-polity="${YI}"]`);
+  await expect(page.locator('#polity-close')).toHaveAttribute('title', '关闭');
+  await page.click('#polities-button');
+  await expect(page.locator('#overlay-close')).toHaveAttribute('title', '关闭');
+  await page.keyboard.press('Escape');
+  await page.click('#menu-button');
+  await page.click('#menu-language');
+  await page.click('#menu-close');
+  await expect(page.locator('#polity-close')).toHaveAttribute('title', 'Close');
+  await expect(page.locator('#polity-close')).toHaveAttribute('aria-label', 'Close');
+  await page.click('#menu-button');
+  await page.click('#menu-language');
+  expect(errors).toEqual([]);
+});
 
 test('resting the pointer on a hex shows its details, in both languages and with a piece selected', async ({ page }) => {
   const errors = collectErrors(page);
@@ -1039,6 +1497,31 @@ test('touch: a long press shows the details, a tap previews an order and a secon
     });
   expect(await page.evaluate(() => window.__shanhe?.ui.scale.factor)).toBeLessThan(1);
   expect(await tooSmall()).toEqual([]);
+  // the three lens labels stand apart, in the language with the longer words too, and stay inside their box
+  const lensGaps = (): Promise<{ gaps: number[]; inside: boolean }> =>
+    page.evaluate(() => {
+      const words = [...document.querySelectorAll<HTMLElement>('#lenses button')].map((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      });
+      const box = document.querySelector('#minimap-box')?.getBoundingClientRect();
+      const bar = document.querySelector('#lenses')?.getBoundingClientRect();
+      return {
+        gaps: words.slice(1).map((word, index) => Math.round(word.left - (words[index]?.right ?? 0))),
+        inside: box !== undefined && bar !== undefined && bar.left >= box.left && bar.right <= box.right,
+      };
+    });
+  for (const language of ['zh', 'en']) {
+    const lenses = await lensGaps();
+    expect(lenses.gaps, language).toHaveLength(2);
+    for (const gap of lenses.gaps) expect(gap, language).toBeGreaterThanOrEqual(8);
+    expect(lenses.inside, language).toBe(true);
+    await page.locator('#menu-button').tap();
+    await page.locator('#menu-language').tap();
+    await page.locator('#menu-close').tap();
+  }
+  expect(await page.evaluate(() => document.documentElement.lang)).toBe('zh-CN');
   await page.locator('#menu-button').tap();
   expect(await page.evaluate(() => window.__shanhe?.ui.panel)).toBe('menu');
   expect(await tooSmall()).toEqual([]);

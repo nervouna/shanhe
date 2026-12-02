@@ -8,7 +8,7 @@ import { dictionaries, getLanguage, t } from '../shared/i18n.ts';
 import type { TranslationKey } from '../shared/i18n.ts';
 import { standingWith } from './diplomacy.ts';
 import type { Standing } from './diplomacy.ts';
-import { button, el, iconOnly, stat } from './dom.ts';
+import { button, el, iconOnly, refuse, stat } from './dom.ts';
 import {
   buildingName,
   eraName,
@@ -47,7 +47,7 @@ function sheet(id: string, title: string, view: View, extra: (Node | null)[], bo
       {},
       el('h1', { text: title }),
       el('div', { class: 'stats' }, ...extra),
-      iconOnly('close', t('menu.close'), () => {
+      iconOnly('close', t('panel.close'), () => {
         view.closeOverlay();
       }, { class: 'close', id: 'overlay-close' }),
     ),
@@ -274,13 +274,12 @@ export function policyOverlay(view: View, local: PolicyOverlayState): HTMLElemen
         ? self.slots.findIndex((other, slot) => other === null && check(state, { type: 'slotPolicy', polity: player, policy: card, slot }) === null)
         : -1;
       grid.append(
-        el(
+        refuse(el(
           'button',
           {
             class: `policy-card${picked === card ? ' active' : ''}`,
             data: { policy: card, status },
             disabled: slotted || status === 'locked' || view.busy,
-            ...(reason === null ? {} : { title: rejectText(reason) }),
             onClick: () => {
               if (status === 'open') view.act({ type: 'unlockPolicy', polity: player, policy: card });
               else if (status === 'unlocked' && empty >= 0) {
@@ -292,7 +291,7 @@ export function policyOverlay(view: View, local: PolicyOverlayState): HTMLElemen
           el('span', { class: 'card-name', text: policyName(card) }),
           el('span', { class: 'card-effect', text: policyEffect(card) }),
           !unlocked && reason !== 'eraTooEarly' && el('span', { class: 'card-cost', text: t('policy.cost', { cost }) }),
-        ),
+        ), reason, reason === null ? null : rejectText(reason)),
       );
     });
   }

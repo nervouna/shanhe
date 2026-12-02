@@ -7,7 +7,7 @@ import { checkAction, researchOptions, unlockOptions } from '../core/query.ts';
 export type PendingItem =
   /** A unit that can still act and has been told nothing. */
   | { readonly kind: 'unit'; readonly unit: number; readonly hex: number }
-  /** A city (its zone) with nothing to build that is not on "repeat last item". */
+  /** A city (its zone) with nothing to build. */
   | { readonly kind: 'city'; readonly city: number; readonly hex: number }
   /** Nothing is being researched although something could be. */
   | { readonly kind: 'research' }
@@ -49,6 +49,15 @@ export function peaceOffers(state: GameState): number[] {
 }
 
 /**
+ * The peace offers that wait for the player's answer: those that stand
+ * ({@link peaceOffers}) and were not turned down this turn. The main button,
+ * the polity panel and the notifications all go by this list.
+ */
+export function peaceWaiting(state: GameState, declined?: { has(polity: number): boolean }): number[] {
+  return peaceOffers(state).filter((from) => declined?.has(from) !== true);
+}
+
+/**
  * True if the player has a card to unlock, or an empty slot and an unlocked
  * card that is in no slot. A card the player took out of a slot does not
  * count: it is out on purpose. Nor does a slot the rules will not fill now
@@ -72,9 +81,12 @@ export function policyPending(state: GameState, shelved?: { has(policy: string):
  * without a project, a research to choose, policies, then the offers of
  * other polities.
  *
- * A city on "repeat last item" never asks: the player has said what it does.
- * A city whose buildings are all built still asks, since the city projects
- * are always there to take up; once it has one, its queue is never empty.
+ * A city asks whenever its queue is empty. On "repeat last item" the queue
+ * does not run dry while the last item can be built again; when it cannot
+ * (a building the city now has) the switch has nothing to repeat and the
+ * city asks like any other ({@link repeatIdle}). A city whose buildings are
+ * all built still asks, since the city projects are always there to take up;
+ * once it has one, its queue is never empty.
  */
 export function pendingItems(state: GameState, attention: Attention): PendingItem[] {
   const { player, map } = state;
@@ -87,7 +99,7 @@ export function pendingItems(state: GameState, attention: Attention): PendingIte
     items.push({ kind: 'unit', unit: unit.id, hex: unit.hex });
   }
   for (const city of state.cities) {
-    if (city === null || city.owner !== player || city.queue.length > 0 || city.repeat) continue;
+    if (city === null || city.owner !== player || city.queue.length > 0) continue;
     const zone = map.zones[city.zone];
     if (zone !== undefined) items.push({ kind: 'city', city: city.zone, hex: zone.siteHex });
   }
@@ -96,10 +108,17 @@ export function pendingItems(state: GameState, attention: Attention): PendingIte
   for (const offer of state.offers) {
     if (offer.to === player) items.push({ kind: 'offer', offer: offer.id, from: offer.from });
   }
-  for (const from of peaceOffers(state)) {
-    if (attention.declined?.has(from) !== true) items.push({ kind: 'peace', from });
-  }
+  for (const from of peaceWaiting(state, attention.declined)) items.push({ kind: 'peace', from });
   return items;
+}
+
+/**
+ * True if the city's "repeat last item" is on and has nothing to repeat: its
+ * queue is empty, because the last item cannot be built again or because
+ * nothing was built since the switch went on. The city panel says so.
+ */
+export function repeatIdle(city: { readonly repeat: boolean; readonly queue: readonly unknown[] }): boolean {
+  return city.repeat && city.queue.length === 0;
 }
 
 export function samePending(a: PendingItem | null, b: PendingItem | null): boolean {

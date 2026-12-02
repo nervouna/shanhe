@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CITY_PROJECT_IDS, UNITS } from '../core/data.ts';
 import { createGame, endTurn } from '../core/game.ts';
 import { HOME_ZONE, LAND, SELF, labGame } from '../core/kitLab.ts';
-import { apply, edit, put } from '../core/testUtil.ts';
+import { apply, edit, learn, put } from '../core/testUtil.ts';
 import { topologyOf } from '../core/topology.ts';
 import { createFixtureMap } from '../shared/fixtureMap.ts';
 import { Terrain } from '../shared/mapData.ts';
@@ -13,6 +13,7 @@ import {
   cityZoneAt,
   demandAction,
   pillageAction,
+  placementRefusal,
   polityRows,
   politySummary,
   ranking,
@@ -375,3 +376,35 @@ describe('pillageAction and demandAction', () => {
   });
 });
 
+
+describe('placementRefusal', () => {
+  const fixture = createFixtureMap();
+  const state = learn(createGame(fixture, { seed: 1, player: 'jia' }), 0, ['farming']);
+  const home = fixture.polities[0]!.capitalZone;
+  const farm = cityView(state, home)!.improvements.find((option) => option.improvement === 'farm')!;
+
+  it('accepts exactly the hexes the build list offers, and says of every other hex which kind of no it is', () => {
+    expect(farm.hexes.length).toBeGreaterThan(0);
+    const seen = new Set<string>();
+    for (let hex = 0; hex < fixture.width * fixture.height; hex++) {
+      const refusal = placementRefusal(state, home, 'farm', hex);
+      expect(refusal === null, `hex ${hex}`).toBe(farm.hexes.includes(hex));
+      if (refusal === null) continue;
+      seen.add(refusal);
+      const mine = fixture.zone[hex] === home;
+      if (hex === fixture.zones[home]!.siteHex) expect(refusal).toBe('city');
+      else expect(refusal, `hex ${hex}`).toBe(mine ? 'ground' : 'outside');
+    }
+    expect([...seen].sort()).toEqual(['city', 'ground', 'outside']);
+  });
+
+  it('passes on the rules\' own reason where they have a better one', () => {
+    const hex = farm.hexes[0]!;
+    const built = edit(state, (draft) => {
+      draft.improvements[hex] = 'farm';
+    });
+    expect(placementRefusal(built, home, 'farm', hex)).toBe('alreadyBuilt');
+    const unlearned = createGame(fixture, { seed: 1, player: 'jia' });
+    expect(placementRefusal(unlearned, home, 'farm', hex)).toBe('needsTech');
+  });
+});

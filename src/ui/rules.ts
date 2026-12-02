@@ -24,6 +24,26 @@ export function check(state: GameState, action: Action): RejectReason | null {
   return checkAction(state, action);
 }
 
+/**
+ * Why an improvement of the city in `zone` cannot go on `hex`, more exactly
+ * than the rules say it (their `badHex` covers all three): `outside` the
+ * city's own land, on the hex of the `city` itself, or on `ground` that does
+ * not take this improvement. Any other refusal is the rules' own reason.
+ * Null for a hex the rules accept.
+ */
+export function placementRefusal(
+  state: GameState,
+  zone: number,
+  improvement: ImprovementId,
+  hex: number,
+): 'outside' | 'city' | 'ground' | RejectReason | null {
+  const owner = state.cities[zone]?.owner ?? NO_POLITY;
+  const reason = checkAction(state, { type: 'queueBuild', polity: owner, city: zone, item: { kind: 'improvement', improvement, hex } });
+  if (reason !== 'badHex') return reason;
+  if (state.map.zones[zone]?.siteHex === hex) return 'city';
+  return state.map.zone[hex] === zone ? 'ground' : 'outside';
+}
+
 /** A thing a city can build, or is building. */
 export interface BuildOption {
   readonly item: BuildItem;
