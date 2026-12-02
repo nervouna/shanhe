@@ -84,6 +84,52 @@
         font: 13px/1.5 var(--sans);
         user-select: none;
       }
+      /*
+       * The loading indicator: on screen from the first paint, over the canvas
+       * and the interface, until the first frame is drawn. A ring drawn by the
+       * style sheet turns while the map loads.
+       */
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 16px;
+        background: var(--ink-solid);
+        color: var(--paper);
+        font: 13px/1.5 var(--sans);
+        user-select: none;
+      }
+      #loading h1 {
+        margin: 0;
+        font: 400 34px/1.2 var(--serif);
+        letter-spacing: 0.3em;
+        text-indent: 0.3em;
+      }
+      #loading .loading-ring {
+        width: 36px;
+        height: 36px;
+        border: 2px solid var(--line);
+        border-top-color: var(--vermilion);
+        border-radius: 50%;
+        animation: loading-turn 1.1s linear infinite;
+      }
+      #loading-text {
+        color: var(--dim);
+        letter-spacing: 0.08em;
+      }
+      @keyframes loading-turn {
+        to {
+          transform: rotate(1turn);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loading .loading-ring {
+          animation-duration: 6s;
+        }
+      }
       #ui.fatal {
         position: fixed;
         top: var(--s3);
@@ -1474,6 +1520,11 @@
   <body>
     <canvas id="map"></canvas>
     <div id="ui"></div>
+    <div id="loading" role="status" aria-live="polite">
+      <h1 lang="zh-CN">山河</h1>
+      <div class="loading-ring" aria-hidden="true"></div>
+      <div id="loading-text">载入中 · Loading</div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
