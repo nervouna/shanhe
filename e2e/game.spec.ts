@@ -150,7 +150,10 @@ test('an observer game on the fixture map runs to its end', async ({ page }) => 
   expect(await page.locator('#ranking tbody tr').count()).toBeGreaterThan(1);
   await expect(page.locator('#ranking tbody tr').first()).toHaveClass(/winner/);
   // the end screen is above everything: whatever of the HUD is still drawn lies under it, and no panel is open
-  expect(ended.ui).toMatchObject({ panel: null, overlay: null, selectedUnit: null });
+  expect(ended.ui.notifications).toBeGreaterThan(0);
+  for (const id of ['#notifications', '#city-panel', '#polity-panel', '#selection', '#menu', '#kit-panel', '#overlay']) {
+    await expect(page.locator(id), id).toBeHidden();
+  }
   const under = await page.evaluate(() => {
     const end = document.querySelector('#end');
     const parts = [...document.querySelectorAll<HTMLElement>('#game .panel, #game .note, #toast')].filter((node) => node.getClientRects().length > 0);

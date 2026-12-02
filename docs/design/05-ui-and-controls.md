@@ -69,6 +69,7 @@ Pending proposals and peace offers also appear as notifications with the same tw
 - **Kit**: the same five rows wherever a kit is shown (nation select, the player's own kit from the top bar, another nation's panel): the trait with its effect, the leader with the archetype and the buff's effect (the archetype only where it adds something: it is left out where one of the two names holds the other, so a leader who goes by the figure's own name, by that name with a title or by a part of it is named once), the unique unit with its piece, era and class, the unique building, improvement or road upgrade with the tech that unlocks it, and the specialty. The effect texts carry no numbers of their own: every number is filled in from the rules' data.
 - **Unique items** take the place of the generic ones everywhere: the tech tree is the player's own (its unique unit, building and improvement stand where they replace a generic one, its extra ones and its road upgrade are added, nobody else's are listed), and the build list, the buy buttons, the queue and the unit panel use the unique names. A unique unit's piece has its own character filled with gold, on the board and in the unit panel.
 - **Leaders** appear only as a name and a permanent buff. There are no leader screens or portraits.
+- **The end screen** stands alone and above everything: the result, the ranking and the button for a new game. When the game ends the selection, the panels and the overlay close and the notifications are no longer drawn; what is left of the HUD lies dimmed under it.
 
 ## Animation
 
@@ -121,6 +122,8 @@ The menu has the settings, stored locally and in force again at the next visit:
 | Animation speed | 0.5×, 1× (the default), 2×, 4×; holding Space multiplies it by four |
 | Volume | A master volume, and mute |
 | Language | Chinese or English |
+
+The open menu lies under the strip of major nations and ends above the main action button, at every interface size: it covers neither, and where the room between the two is too small for it (the large size on a 1280 × 720 window) it scrolls inside.
 
 On a touch device (a coarse pointer) every control is at least 36 pixels of the screen in both directions, whatever the interface is scaled to: the size is divided by the scale, and the top bar and the rows under it grow with it. The lens toggles keep a gap between them there, and the minimap's box grows to hold the three words.
 

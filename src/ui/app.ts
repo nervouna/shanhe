@@ -1165,6 +1165,8 @@ export function createApp(options: AppOptions): App {
   };
 
   const drawNotes = (): void => {
+    // the news of a game that is over is not drawn under its end screen
+    notesBox.hidden = screen !== 'game';
     fill(
       notesBox,
       ...notes.map((note) => {
