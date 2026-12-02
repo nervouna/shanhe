@@ -953,6 +953,99 @@ test('a peace offer is one row of the panel, and a declined one leaves the panel
   expect(errors).toEqual([]);
 });
 
+/**
+ * The disabled controls on screen that carry a refusal, each with the reason
+ * as the page shows it without a pointer: in the control, or in the row of
+ * the notification or proposal it answers. `hoverOnly` lists the disabled
+ * controls whose only word is a tooltip.
+ */
+async function refusals(page: Page): Promise<{ refused: Record<string, string>; hoverOnly: string[] }> {
+  return page.evaluate(() => {
+    const refused: Record<string, string> = {};
+    const hoverOnly: string[] = [];
+    const visible = (node: Element): boolean => node.getClientRects().length > 0;
+    const name = (node: HTMLElement): string =>
+      node.id !== '' ? `#${node.id}` : Object.entries(node.dataset).map(([key, value]) => `${key}=${value ?? ''}`).join(',');
+    for (const node of document.querySelectorAll<HTMLButtonElement>('#ui button:disabled')) {
+      if (!visible(node)) continue;
+      const home = node.closest<HTMLElement>('.note, .offer') ?? node;
+      const reason = home.querySelector<HTMLElement>('.reason');
+      const shown = reason !== null && visible(reason) ? (reason.textContent ?? '').trim() : '';
+      if ((node.dataset.refused ?? '') !== '') refused[name(node)] = shown;
+      // an icon's tooltip is its name; a node of the tech tree shows what it waits for by its place and its lines
+      else if (node.title !== '' && !node.classList.contains('icon-only') && !node.classList.contains('tech')) hoverOnly.push(name(node));
+      if ((node.dataset.refused ?? '') !== '' && node.title !== '' && !node.classList.contains('icon-only')) hoverOnly.push(name(node));
+    }
+    return { refused, hoverOnly };
+  });
+}
+
+test('a disabled control says why on the page: unit actions, buy buttons, policy cards and a proposal nothing can come of', async ({ page }) => {
+  const errors = collectErrors(page);
+  await open(page, '/?map=fixture&render=off');
+  await page.evaluate(() => window.__shanhe?.startGame({ nation: 'jia', seed: 1, map: 'fixture' }));
+  const main = (): Promise<string> => page.evaluate(() => window.__shanhe?.ui.mainButton.kind ?? '');
+
+  // the treasury is empty on the first turn: nothing can be bought, and every buy button says so
+  expect(await main()).toBe('city');
+  await page.keyboard.press('Enter');
+  const buys = await page.locator('#city-panel button.buy').count();
+  expect(buys).toBeGreaterThan(0);
+  let seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  expect(Object.keys(seen.refused).filter((key) => key.startsWith('buy='))).toHaveLength(buys);
+  for (const [key, reason] of Object.entries(seen.refused)) expect(reason, key).toBe('金钱不足');
+  await expect(page.locator('#city-panel [data-buy="unit:warrior"]')).toHaveAttribute('data-refused', 'notEnoughGold');
+  await page.click('#city-panel [data-build="unit:warrior"]');
+  await page.click('#city-close');
+
+  // the warrior is built; a unit that is fortified cannot be fortified again
+  for (let turn = 0; turn < 40 && (await main()) !== 'unit'; turn++) await page.evaluate(() => window.__shanhe?.endTurn());
+  expect(await main()).toBe('unit');
+  for (let guard = 0; guard < 12 && (await main()) === 'unit'; guard++) {
+    await page.keyboard.press('Enter');
+    await page.click('#selection [data-action="fortify"]');
+  }
+  const fortify = page.locator('#selection [data-action="fortify"]');
+  await expect(fortify).toBeDisabled();
+  await expect(fortify).toHaveAttribute('data-refused', 'alreadyFortified');
+  seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  expect(seen.refused['action=fortify,refused=alreadyFortified']).toBe('已处于该状态');
+  await page.keyboard.press('Escape');
+
+  // every card that cannot be unlocked says whether it waits for culture or for its era
+  await page.keyboard.press('p');
+  const locked = await page.locator('.policy-card[data-status="locked"]').count();
+  expect(locked).toBeGreaterThan(12);
+  seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  const reasons = Object.entries(seen.refused).filter(([key]) => key.startsWith('policy='));
+  expect(reasons).toHaveLength(locked);
+  for (const [key, reason] of reasons) expect(['文化不足', '时代未到'], key).toContain(reason);
+  expect(reasons.map(([, reason]) => reason)).toContain('时代未到');
+  await page.keyboard.press('Escape');
+
+  // Yi's proposal of open borders meets a war with Yi: accepting comes to nothing, and both places to answer say why
+  await reimport(page, (save) => {
+    withOffers(save);
+    save.relations[`0:${YI}`] = { a: 0, b: YI, atWar: true, since: save.turn - 1, offerA: 0, offerB: 0 };
+  });
+  const note = page.locator('#notifications .note[data-offer-kind="offer"]');
+  await expect(note.locator('[data-offer="accept"]')).toBeDisabled();
+  await expect(note.locator('[data-offer="decline"]')).toBeEnabled();
+  await expect(note).toHaveAttribute('data-refused', 'atWar');
+  seen = await refusals(page);
+  expect(seen.hoverOnly).toEqual([]);
+  expect(seen.refused['offer=accept,refused=atWar']).toBe('双方正在交战');
+  await page.click(`#majors .major[data-polity="${YI}"]`);
+  await expect(page.locator('#polity-offers .offer[data-refused="atWar"] .reason')).toHaveText('双方正在交战');
+  // the war with Yi is one turn old: the peace button says so
+  await expect(page.locator('#polity-controls [data-control="makePeace"] .reason')).not.toBeEmpty();
+  expect((await refusals(page)).hoverOnly).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 /** Points of the page, one for each hex of the list that is on the canvas and under no part of the interface. */
 async function hexPoints(page: Page, hexes: readonly number[]): Promise<Record<number, { x: number; y: number }>> {
   return page.evaluate((wanted) => {

@@ -1072,6 +1072,27 @@
       .offer .reason {
         display: block;
       }
+      /* a control the rules refuse says why on a line of its own: it stays readable, and wraps to make room */
+      #ui button.refused:disabled {
+        flex-wrap: wrap;
+        row-gap: 0;
+        opacity: 1;
+        color: var(--dim);
+      }
+      #ui button.policy-card.refused:disabled {
+        flex-wrap: nowrap;
+      }
+      #ui button .reason {
+        flex-basis: 100%;
+        text-align: left;
+      }
+      #ui button.buy .reason {
+        text-align: right;
+      }
+      #ui button.note-text {
+        flex-wrap: wrap;
+        row-gap: 0;
+      }
 
       /* the menu and its settings */
       #menu {

@@ -24,7 +24,7 @@ import { levelEffect, levelName } from './difficulty.ts';
 import { cardLines, hexCard } from './hexCard.ts';
 import type { HexCard, Knowledge } from './hexCard.ts';
 import { standingWith, vassalRoomText } from './diplomacy.ts';
-import { button, el, fill, fillWhen, iconButton, iconOnly, stat } from './dom.ts';
+import { button, el, fill, fillWhen, iconButton, iconOnly, refuse, stat } from './dom.ts';
 import { focusMove, trapIndex } from './focus.ts';
 import { createHost } from './host.ts';
 import type { Host, HostChange, RunReport } from './host.ts';
@@ -1147,11 +1147,10 @@ export function createApp(options: AppOptions): App {
       notesBox,
       ...notes.map((note) => {
         const row = el('div', { class: 'panel note', data: { note: note.id } });
-        row.append(
-          button(note.text(), () => {
-            flyTo(note.hex);
-          }, { class: 'note-text' }),
-        );
+        const text = button(note.text(), () => {
+          flyTo(note.hex);
+        }, { class: 'note-text' });
+        row.append(text);
         const { offer } = note;
         if (offer !== null) {
           const answer = (accept: boolean): void => {
@@ -1165,7 +1164,13 @@ export function createApp(options: AppOptions): App {
           };
           row.dataset.offerKind = offer.kind;
           // the rules take "accept" even when nothing can come of it: the button says why instead
-          const obstacle = offer.kind === 'offer' ? offerObstacle(state(), offer.id) : null;
+          const obstacle =
+            offer.kind === 'offer'
+              ? offerObstacle(state(), offer.id)
+              : check(state(), { type: 'makePeace', polity: player(), target: offer.from });
+          // the reason stands under the text of the notification, where there is room for it
+          if (obstacle !== null) text.append(el('span', { class: 'reason', text: rejectText(obstacle) }));
+          row.dataset.refused = obstacle ?? '';
           row.append(
             button(t('note.accept'), () => {
               answer(true);
@@ -1173,7 +1178,6 @@ export function createApp(options: AppOptions): App {
               class: 'accent',
               data: { offer: 'accept', refused: obstacle ?? '' },
               disabled: host.busy || obstacle !== null,
-              ...(obstacle === null ? {} : { title: rejectText(obstacle) }),
             }),
             button(t('note.decline'), () => {
               answer(false);
@@ -1230,10 +1234,10 @@ export function createApp(options: AppOptions): App {
     const actions = el('div', { class: 'actions' });
     const add = (name: string, label: string, action: Action & { unit: number }, sign: IconName): void => {
       const reason = check(state(), action);
-      const props = { data: { action: name }, disabled: reason !== null || host.busy, ...(reason === null ? {} : { title: rejectText(reason) }) };
-      actions.append(iconButton(sign, label, () => {
+      const node = iconButton(sign, label, () => {
         unitAction(action);
-      }, props));
+      }, { data: { action: name }, disabled: reason !== null || host.busy });
+      actions.append(refuse(node, reason, reason === null ? null : rejectText(reason)));
     };
     if (def.strength > 0) add('fortify', t('action.fortify'), { type: 'fortify', polity: me, unit: unit.id }, 'fortify');
     add('sleep', t('action.sleep'), { type: 'sleep', polity: me, unit: unit.id }, 'sleep');
@@ -1292,21 +1296,21 @@ export function createApp(options: AppOptions): App {
         'div',
         { class: 'option-row' },
         node,
-        button(t('city.buy', { gold: buyCostOf(state(), zone, option.item) }), () => {
-          act(action);
-          refresh();
-        }, {
-          class: 'buy',
-          data: { buy: key },
-          disabled: refused !== null || host.busy,
-          ...(refused === null ? {} : { title: rejectText(refused) }),
-        }),
+        refuse(
+          button(t('city.buy', { gold: buyCostOf(state(), zone, option.item) }), () => {
+            act(action);
+            refresh();
+          }, { class: 'buy', data: { buy: key }, disabled: refused !== null || host.busy }),
+          refused,
+          refused === null ? null : rejectText(refused),
+        ),
       );
     };
     const strikes = city.buildings.some((id) => BUILDINGS[id].airStrike);
     const strike = strikes ? strikeTargets(state(), zone) : { hexes: [], unseen: false };
     const strikeHexes = strike.hexes;
     const aiming = striking !== null && striking.city === zone;
+    const noStrike = !strikes ? null : city.airStruck ? 'alreadyStruck' : strikeHexes.length > 0 ? null : strike.unseen ? 'unseen' : 'noTarget';
 
     const header = el(
       'header',
@@ -1415,22 +1419,21 @@ export function createApp(options: AppOptions): App {
       yieldsRow,
       capitalRow,
       strikes &&
-        button(t('city.airStrike'), () => {
-          striking = aiming ? null : { city: zone, hexes: strikeHexes };
-          placing = null;
-          clearHover();
-          refresh();
-        }, {
-          id: 'city-airstrike',
-          class: aiming ? 'active' : '',
-          data: { targets: strikeHexes.length, unseen: Number(strike.unseen) },
-          disabled: host.busy || strikeHexes.length === 0,
-          ...(city.airStruck
-            ? { title: rejectText('alreadyStruck') }
-            : strikeHexes.length === 0
-              ? { title: rejectText(strike.unseen ? 'unseen' : 'noTarget') }
-              : {}),
-        }),
+        refuse(
+          button(t('city.airStrike'), () => {
+            striking = aiming ? null : { city: zone, hexes: strikeHexes };
+            placing = null;
+            clearHover();
+            refresh();
+          }, {
+            id: 'city-airstrike',
+            class: aiming ? 'active' : '',
+            data: { targets: strikeHexes.length, unseen: Number(strike.unseen) },
+            disabled: host.busy || strikeHexes.length === 0,
+          }),
+          strikeHexes.length === 0 ? noStrike : null,
+          strikeHexes.length === 0 && noStrike !== null ? rejectText(noStrike) : null,
+        ),
       el('h3', { text: t('city.focus') }),
       focusRow,
       el('h3', { text: t('city.queue') }),

@@ -141,6 +141,10 @@ All sound is synthesised in the browser; there are no audio files. Each sound is
 
 Battle sounds follow what the board plays: only what is in view sounds, a run of the same sound counts once, and one batch of events sounds at most six times, so that a long turn of the other polities does not pile up; a falling city is always heard. Under everything lies a quiet ambient bed, a drone of three voices with wind, that moves to another root with each era and drops to a hum in the industrial age. Nothing sounds before the player's first click or key press, and an automated browser makes no sound at all.
 
+## Refused controls
+
+A control the rules refuse is disabled and says why on a line of its own, in the control or in the row it belongs to, so that the reason can be read without a pointer to hover with: the unit's actions, the buy buttons, the air-strike button, a policy card that cannot be unlocked (its era, or the culture), a slot under the cooldown, a trade destination, the controls of a nation's panel, and "accept" on a proposal nothing can come of, in the notification and in the panel. A tooltip never holds the only copy of a reason. The tech tree is the one exception: a tech that cannot be researched yet shows what it waits for by its column (the era) and by the lines to its prerequisites, and keeps the sentence in its tooltip.
+
 ## Bilingual text
 
 - All UI strings exist in Chinese and English. The names on the political map follow the interface's language.
