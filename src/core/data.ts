@@ -343,7 +343,7 @@ export interface BuildingDef {
   readonly yields: Partial<Yields>;
   /** Percentage added to a city yield after the flat yields. */
   readonly percent: Partial<Yields>;
-  /** Needs a city next to coast or ocean. */
+  /** Needs a city that is a port, or one beside a lake (`Topology.harbour`). */
   readonly coastal: boolean;
   /** Added to the city's maximum HP. */
   readonly cityHp: number;
@@ -871,6 +871,24 @@ export const AIR_STRIKE = {
 
 // ----------------------------------------------------------------- cities
 
+/**
+ * Ports: the cities that may build the harbour and ships. A city is a port
+ * when the sea lies within `seaReach` hexes of its site, or when it has a
+ * waterway (a river on an edge of its site, or a lake within `seaReach`
+ * hexes) that leads to the sea within `riverReach` hexes.
+ */
+export const PORT = {
+  /** The sea this close to the site makes a sea port, and a lake this close is the city's: the distance at which a city works water. */
+  seaReach: 2,
+  /**
+   * A waterway is followed this many hexes down to the sea. It has reached
+   * the sea where the sea lies within `seaReach` hexes of one of its hexes
+   * (the map does not draw the last stretch of a river), and that last
+   * distance is counted in.
+   */
+  riverReach: 12,
+} as const;
+
 export const CITY = {
   maxPop: 20,
   /** Food each citizen eats per turn. */
@@ -1207,8 +1225,14 @@ export const TRADE = {
   baseRoutes: 1,
   /** Longest land path, in hexes. */
   landRange: 24,
-  /** Longest sea path, in hexes. */
+  /** Longest sea path, in hexes. A path to a sea exit has no limit. */
   seaRange: 40,
+  /** Longest land path to a land port, in hexes: caravans to the markets beyond the map go farther. */
+  portLandRange: 40,
+  /** A route to a land port ends on the land hex nearest to it that a caravan can stand on, at most this far from it. */
+  portApproach: 2,
+  /** The most gold a route earns for its length: that of the longest sea path between two cities. */
+  maxLengthGold: 8,
   /** A land path counts a hex without a road as this many hexes with one, so it follows the roads. */
   offRoadFactor: 2,
   /** Income: `baseGold + path length / hexesPerGold + (both populations) / popPerGold + specialties`. */
