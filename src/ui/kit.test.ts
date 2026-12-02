@@ -12,6 +12,7 @@ import {
   kitKeys,
   kitView,
   kitViewOf,
+  leaderAside,
   leaderEffect,
   listNations,
   nationEntries,
@@ -218,5 +219,26 @@ describe('the list of nations', () => {
     const mixed = [...plain.slice(0, 1), ...entries.slice(0, 2)];
     expect(listNations(mixed, 'all', 'easy').at(-1)).toEqual(plain[0]);
     expect(listNations(mixed, 'all', 'hard').at(-1)).toEqual(plain[0]);
+  });
+});
+
+describe('leaderAside', () => {
+  it('names the figure behind a leader, and nothing for a leader who goes by that name already', () => {
+    for (const language of LANGUAGES) {
+      setLanguage(language);
+      let same = 0;
+      for (const nation of KIT_NATIONS) {
+        const { leader } = kitView(KITS[nation]!);
+        const aside = leaderAside(leader);
+        if (leader.archetype === leader.name) {
+          same++;
+          expect(aside, `${nation} in ${language}`).toBeNull();
+        } else expect(aside, `${nation} in ${language}`).toBe(leader.archetype);
+      }
+      // Qingtang's Gusiluo is one of them: the row would have said the name twice
+      expect(same, language).toBeGreaterThan(0);
+      expect(leaderAside(kitView(KITS.qingtang!).leader)).toBeNull();
+    }
+    expect(leaderAside({ name: 'Uncle Zhong', archetype: 'Guan Zhong' })).toBe('Guan Zhong');
   });
 });

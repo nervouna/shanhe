@@ -66,6 +66,19 @@ export function stat(name: IconName, label: string, value: string, id?: string):
   );
 }
 
+/**
+ * Says on a disabled control why the rules refuse it: a line of its own
+ * inside the control, readable without a pointer to hover with. The control
+ * also gets the reason's code as `data-refused`.
+ */
+export function refuse<T extends HTMLElement>(control: T, code: string | null, text: string | null): T {
+  control.dataset.refused = code ?? '';
+  if (code === null || text === null) return control;
+  control.classList.add('refused');
+  control.append(el('span', { class: 'reason', text }));
+  return control;
+}
+
 /** Replaces everything inside `parent`. */
 export function fill(parent: HTMLElement, ...children: (Node | string | null | false)[]): void {
   parent.replaceChildren(...children.filter((child): child is Node | string => child !== null && child !== false));

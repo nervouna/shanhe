@@ -4,6 +4,7 @@ import { t } from '../shared/i18n.ts';
 import { el } from './dom.ts';
 import { icon } from './icons.ts';
 import type { IconName } from './icons.ts';
+import { leaderAside } from './kit.ts';
 import type { KitView } from './kit.ts';
 import { eraName, techName } from './names.ts';
 
@@ -54,7 +55,8 @@ export function kitRows(view: KitView, personality: boolean): HTMLElement {
         'div',
         { class: 'kit-name' },
         view.leader.name,
-        el('span', { class: 'kit-aside', text: view.leader.archetype }),
+        // a leader who goes by their own name has it once
+        leaderAside(view.leader) !== null && el('span', { class: 'kit-aside', text: view.leader.archetype }),
         personality && el('span', { class: 'tag', text: view.leader.personalityName, data: { personality: view.leader.personality } }),
       ),
       el('div', { class: 'kit-effect', text: view.leader.effect }),

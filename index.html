@@ -65,6 +65,15 @@
           top: 0;
           right: 0;
         }
+        /* three words side by side under a small map: each keeps air around it, and the box grows to hold them */
+        #lenses {
+          gap: var(--s1);
+        }
+        #ui #lenses button {
+          flex: 1 0 auto;
+          margin-left: 0;
+          padding: 1px var(--s2);
+        }
       }
       html,
       body {
@@ -1108,6 +1117,10 @@
         color: var(--vermilion);
         font-size: 11px;
       }
+      /* a refused control that commits (declare war, make peace) keeps its vermilion edge and gives up the fill: the reason is in vermilion */
+      #ui button.control.accent:disabled {
+        background: var(--wash);
+      }
       .offer {
         display: flex;
         align-items: center;
@@ -1117,6 +1130,32 @@
       }
       .offer .reason {
         display: block;
+      }
+      /* a control the rules refuse says why on a line of its own: it stays readable, and wraps to make room */
+      #ui button.refused:disabled {
+        flex-wrap: wrap;
+        row-gap: 0;
+        opacity: 1;
+        color: var(--dim);
+      }
+      /* a card is a column already: its reason is one more line of it */
+      #ui button.policy-card.refused:disabled {
+        flex-wrap: nowrap;
+      }
+      /* the reason takes a line of its own without widening the control: it counts for nothing in the control's width */
+      #ui button.refused:not(.policy-card) .reason,
+      #ui button.note-text .reason {
+        width: 0;
+        min-width: 100%;
+        text-align: left;
+        white-space: normal;
+      }
+      #ui button.buy.refused .reason {
+        text-align: center;
+      }
+      #ui button.note-text {
+        flex-wrap: wrap;
+        row-gap: 0;
       }
 
       /* the menu and its settings */
