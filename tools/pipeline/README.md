@@ -19,6 +19,7 @@ The datasets and their licences are in [DATA.md](DATA.md). The run is determinis
 | `config.ts` | Projection, frame, hex size, heightmap size, the lens list |
 | `polities.ts` | The polity table: 50 nations, 10 city-states, 4 wasteland regions, their source units, city sites and luxuries |
 | `features.ts` | Hand-picked places: strategic resources, volcanoes, off-map ports |
+| `kitResources.ts` | The strategic resource of a nation's unique unit, on its own land |
 | `albers.ts`, `warp.ts`, `mapping.ts` | Longitude and latitude to hex: the projection, the enlargement warp, both together |
 | `sources.ts` | Natural Earth layers drawn onto rasters of the source plane |
 | `etopo.ts`, `koppen.ts`, `shapefile.ts`, `zip.ts`, `fetch.ts` | Readers and the download cache |
@@ -99,6 +100,7 @@ Natural Earth river and lake centre lines up to `scalerank` 6 are sent to the ma
 
 - **Strategic resources** (horses, iron, coal, oil, rare earths) are placed at the real regions listed in `features.ts`, on the nearest free hex within 3, preferably in the same polity.
 - **Luxuries**: each nation's specialty and each wasteland region's luxury gets 1 to 4 hexes inside its territory, chosen by a fixed pseudo-random order and kept apart.
+- **Kit resources** (`kitResources.ts`): last of the resource steps, a nation whose unique unit takes a strategic resource (read from the kits and the unit table in `src/core`) and has no deposit of it in its zones gets one. The hex is in its capital zone if that has a free one, on the ground that suits the resource best (open flat grassland, then plains, for horses; hills for what is mined), nearest to the city site, lowest index last. The step reads only the finished map, so it places nothing on a map that already has the deposits, and `pipeline:check` fails a map on which a nation lacks one. On the current map it gives horses to 燕, 晋, 西夏, 辽东 and 扶余.
 - **Off-map ports**: each port of `features.ts` is put on the off-map hex bordering the play area that is nearest to its place. Land ports sit on off-map land next to playable land, sea exits on the outermost ring next to the sea of the play area.
 - **Heightmap**: 2048 samples per row of 16 bits, 0.5 m per unit from −11000 m, covering the whole grid. Elevations are stored coarser than that unit, because nothing finer shows on the board: in steps of 2 m, and the sea floor below −256 m, which is seen through deep water only and lies below the lowest dry land of the map, in steps of 32 m. Only within 8 m of sea level every half metre is kept: there the shore is drawn where the ground crosses the water, and a rounded sample would move it. Steps are counted from sea level, which is stored exactly. The file holds the samples packed (`heightFile.ts`, in the form of `src/shared/heightCodec.ts`): each as its difference from what its neighbours predict, compressed with raw DEFLATE, about a third of the raw samples. Unpacking gives back every stored sample exactly.
 

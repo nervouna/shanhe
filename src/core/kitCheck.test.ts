@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { OWNER_SEA, NO_ZONE, Terrain } from '../shared/mapData.ts';
 import { checkKits, countKitParts } from './kitCheck.ts';
 import { KITS } from './kits.ts';
-import { LAND, LAND2, WATER, labMap } from './kitLab.ts';
+import { FOE_LAND, LAND, LAND2, WATER, labMap, resourceIndex } from './kitLab.ts';
 
 const parts = (nation: string, tweak?: Parameters<typeof labMap>[1]): string[] =>
   checkKits(labMap(nation, tweak)).map((entry) => `${entry.part}: ${entry.what}`);
@@ -67,5 +67,25 @@ describe('the kit-usability check', () => {
       }
     });
     expect(dry.filter((entry) => entry.startsWith('leader:'))).toHaveLength(1);
+  });
+
+  it('fails a unique unit whose strategic resource is not on the nation\'s own land: buying it is no answer', () => {
+    // 西夏: the Iron Hawk is built from horses, and its leader's buff is for cavalry. The lab's land has no resources.
+    const bare = parts('xixia');
+    expect(bare).toContain('unit: ironHawk');
+    expect(bare.filter((entry) => entry.startsWith('leader:') && entry.includes('startXp'))).toHaveLength(1);
+    // Horses on the neighbour's land could be bought, and are not its own.
+    const abroad = parts('xixia', (m) => {
+      m.resource[FOE_LAND] = resourceIndex(m, 'horses');
+    });
+    expect(abroad).toContain('unit: ironHawk');
+    expect(abroad.filter((entry) => entry.startsWith('leader:'))).toHaveLength(1);
+    const given = parts('xixia', (m) => {
+      m.resource[LAND] = resourceIndex(m, 'horses');
+    });
+    expect(given).not.toContain('unit: ironHawk');
+    expect(given.filter((entry) => entry.startsWith('leader:'))).toEqual([]);
+    // A unique unit that takes no resource is not held up: 吴's hook swordsman needs no iron.
+    expect(parts('wu')).not.toContain('unit: wuHookSwordsman');
   });
 });

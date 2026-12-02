@@ -21,6 +21,7 @@ import { HEIGHTMAP_ENCODING } from '../../src/shared/heightCodec.ts';
 import { HEIGHTMAP_BASE_METRES, HEIGHTMAP_METRES_PER_UNIT } from './config.ts';
 import { heightSample, sampleMetres } from './heightFile.ts';
 import { edgeCorners, edgeKey } from './hexEdges.ts';
+import { missingKitResources } from './kitResources.ts';
 
 /** What the map must satisfy (issue #4 and `docs/design/01-world-and-map.md`). */
 export const RULES = {
@@ -303,6 +304,9 @@ export function validateMap(map: MapData): MapReport {
       }
     }
   }
+
+  // Kits: a nation has the strategic resource its unique unit is built from on its own land.
+  for (const lack of missingKitResources(map)) fail(`${lack.nation}: no ${lack.resource} on its land for its ${lack.unit}`);
 
   // Zones.
   const zoneIds = new Set<string>();

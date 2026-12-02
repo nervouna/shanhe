@@ -10,7 +10,7 @@
 
 Nations are not equal starts: a one-city nation such as 琉球 or 琼崖 is much harder than a large one. This is accepted, and each nation carries a difficulty rating at nation select (see [Difficulty and architecture](#difficulty-and-architecture)).
 
-**Every part of every kit can be used at home.** On the shipped map each clause of a trait, each unique unit, each unique building or improvement and each leader's buff has a place or a situation on its nation's own starting land where it takes effect: ground of the kind it names, a city that can build what it names, a route of the kind it names that one of the nation's own cities can open. A test (`checkKits` in `src/core/kitCheck.ts`, run on the shipped map by `tools/kits.test.ts`) works this out from the kit data and the map for all 50 nations, with no list of exceptions. Where the map did not give a kit its ground, the rule or the clause was changed, not the claim: ports reach up the rivers and the sea exits have no range limit ([03-gameplay.md](03-gameplay.md)), and three traits were reworded to the land their nations have. 晋 has no flat ground under a mountain on this map, so the second half of 表里山河 is the river instead of the mountain; 骆越 has forest but no rainforest, so 十万大山 counts both; 夜郎's highest ground is hills (no hex of Guizhou has the 600 m of relief inside 70 km that the map calls a mountain), so 地无三尺平 improves and feeds on hills as well as on mountains.
+**Every part of every kit can be used at home.** On the shipped map each clause of a trait, each unique unit, each unique building or improvement and each leader's buff has a place or a situation on its nation's own starting land where it takes effect: ground of the kind it names, a city that can build what it names, a route of the kind it names that one of the nation's own cities can open. A test (`checkKits` in `src/core/kitCheck.ts`, run on the shipped map by `tools/kits.test.ts`) works this out from the kit data and the map for all 50 nations, with no list of exceptions. A unit, or a buff on units of some kind, counts only if a home city can queue such a unit with the strategic resource it takes on the nation's own land: a resource that has to be bought is not the nation's own. So the map gives a nation whose unique unit takes a strategic resource at least one deposit of it at home. Five cavalry nations lie outside the real horse regions the map draws on (燕, 晋, 西夏, 辽东, 扶余: all of them horse country in their time) and each has a deposit of horses in its capital zone; the map pipeline places it and checks it ([`tools/pipeline/README.md`](../../tools/pipeline/README.md)). Where the map did not give a kit its ground, the rule or the clause was changed, not the claim: ports reach up the rivers and the sea exits have no range limit ([03-gameplay.md](03-gameplay.md)), 吴's leader strengthens a defender on a river hex instead of one attacked across a river (which needs an enemy on the far bank), and three traits were reworded to the land their nations have. 晋 has no flat ground under a mountain on this map, so the second half of 表里山河 is the river instead of the mountain; 骆越 has forest but no rainforest, so 十万大山 counts both; 夜郎's highest ground is hills (no hex of Guizhou has the 600 m of relief inside 70 km that the map calls a mountain), so 地无三尺平 improves and feeds on hills as well as on mountains.
 
 Flavour is drawn from geography, produce, crafts and history. The numbers below are the ones the rules use (`src/core/kits.ts` and `src/core/uniques.ts`). They are sized, not balanced: a trait weighs about as much as one strong policy card, a leader buff about a quarter of that. Balancing who wins is a separate piece of work.
 
@@ -63,7 +63,7 @@ In the tables below, "farms" means farms and irrigation canals unless it says ot
 | 辽东 Liaodong | Liaoning | 重工基地: from the Industrial era a city with a factory has +25% production | 关宁铁骑 Guanning cavalry | 铁西工坊 Tiexi works | 海参 sea cucumber |
 | 扶余 Fuyu | Jilin | 黑土地: farms on plains give +1 food | 铁甲骑 armoured cavalry | 参场 ginseng farm | 鹿茸 deer antler |
 | 黑水 Heishui | Heilongjiang | 北大荒: farms may stand on tundra and snow | 索伦兵 Solon soldiers | 林场 forestry | 鱼子酱 caviar |
-| 漠南 Monan | Inner Mongolia | 敕勒川: pastures on grassland give +1 food and +1 production; rare earths are seen and used from the Modern era without Electronics | 察哈尔骑兵 Chahar cavalry | 板升 baishin settlement | 羊绒 cashmere |
+| 漠南 Monan | Inner Mongolia | 敕勒川: pastures on grassland give +1 food and +1 production; rare earths are seen and can be sold from the Modern era, before Electronics | 察哈尔骑兵 Chahar cavalry | 板升 baishin settlement | 羊绒 cashmere |
 
 ### Steppe, Peninsula, Archipelago, Siberia
 
@@ -106,6 +106,7 @@ In the tables below, "farms" means farms and irrigation canals unless it says ot
 - **Coastal city**: where a city gains something for being coastal (越's and 满剌加's leaders), a port, as [03-gameplay.md](03-gameplay.md) defines it: a city with the sea within 2 hexes of its site, or on a river or lake that leads to the sea within 12 hexes. Where a ship gains something for attacking a coastal city (占城's warship and its leader), a city whose site is next to the sea: one a ship can lie next to.
 - **Friendly nation**: a nation at favour 15 or more.
 - **Passing through** (琉球, 满剌加): a trade route whose path comes within the stated distance of one of the nation's cities. The share is taken from the route's income before its owner is paid; nothing is taken from a polity it is at war with.
+- **Rare earths without Electronics** (漠南): rare earths are revealed by Electronics, a tech of the Modern era. 漠南 sees the deposits on the map, counts those on its land as its own and can sell them in resource deals from the turn it enters the Modern era, before it has researched Electronics. That is all the clause gives: the head start is in seeing and trading them. It builds nothing sooner, because the one unit that takes rare earths, the missile launcher, is itself unlocked by Electronics.
 - A trait that names an improvement counts a pillaged one as absent.
 
 ## Unique unit details
@@ -315,7 +316,7 @@ A polity without a kit has no ambition: it is the all-rounder that goes to war w
 
 | Nation | Leader (archetype) | Buff | Personality |
 |---|---|---|---|
-| 吴 | 吴大帝 (Sun Quan) | Units defend +5% against a melee across a river | Seafaring |
+| 吴 | 吴大帝 (Sun Quan) | Units defend +5% on a hex that borders a river | Seafaring |
 | 越 | 海龙王 (Qian Liu) | Coastal city strength +10% | Mercantile |
 | 闽 | 开闽王 (Wang Shenzhi) | +1 gold per harbour | Seafaring |
 | 东宁 | 国姓爷 (Koxinga) | The penalty for attacking from the water is halved (−25% instead of −50%) | Seafaring |

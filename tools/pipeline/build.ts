@@ -57,6 +57,7 @@ import { ensureEtopo, loadEtopo, sampleElevation } from './etopo.ts';
 import { PORTS, STRATEGIC_RESOURCES, VOLCANOES } from './features.ts';
 import { ensureFile } from './fetch.ts';
 import { cornerKey, cornerNeighbours, edgeCorners, edgeKey } from './hexEdges.ts';
+import { placeKitResources } from './kitResources.ts';
 import { Koppen, readKoppenTiff, sampleClimate } from './koppen.ts';
 import { createMapping } from './mapping.ts';
 import { POLITIES, resourceId, zoneCountFor } from './polities.ts';
@@ -778,6 +779,10 @@ async function main(): Promise<void> {
     if (placed.length === 0 && hexes.length >= 7) throw new Error(`no hex for the specialty of ${spec.id}`);
     for (const i of placed) resource[i] = index;
   });
+  // Last, so that it moves nothing placed above: what a nation's unique unit is built from lies on its land.
+  for (const deposit of placeKitResources({ width, terrain, hills, feature, zone, resource, polities, zones, resources })) {
+    console.log(`  ${deposit.nation}: a deposit of ${deposit.resource} for its ${deposit.unit}, on hex ${deposit.hex}`);
+  }
 
   // ---- Off-map ports. ----
   const usedPorts = new Set<number>();
