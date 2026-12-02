@@ -63,7 +63,7 @@ In the tables below, "farms" means farms and irrigation canals unless it says ot
 | 辽东 Liaodong | Liaoning | 重工基地: from the Industrial era a city with a factory has +25% production | 关宁铁骑 Guanning cavalry | 铁西工坊 Tiexi works | 海参 sea cucumber |
 | 扶余 Fuyu | Jilin | 黑土地: farms on plains give +1 food | 铁甲骑 armoured cavalry | 参场 ginseng farm | 鹿茸 deer antler |
 | 黑水 Heishui | Heilongjiang | 北大荒: farms may stand on tundra and snow | 索伦兵 Solon soldiers | 林场 forestry | 鱼子酱 caviar |
-| 漠南 Monan | Inner Mongolia | 敕勒川: pastures on grassland give +1 food and +1 production; rare earths are seen and used from the Modern era without Electronics | 察哈尔骑兵 Chahar cavalry | 板升 baishin settlement | 羊绒 cashmere |
+| 漠南 Monan | Inner Mongolia | 敕勒川: pastures on grassland give +1 food and +1 production; rare earths are seen and can be sold from the Modern era, before Electronics | 察哈尔骑兵 Chahar cavalry | 板升 baishin settlement | 羊绒 cashmere |
 
 ### Steppe, Peninsula, Archipelago, Siberia
 

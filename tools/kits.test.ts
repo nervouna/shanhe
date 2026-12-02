@@ -191,3 +191,25 @@ describe("吴's leader on the real map", () => {
     expect(percent(foe, river, 'defend')).toBe(0);
   });
 });
+
+describe('the kit check on the real map without the five deposits', () => {
+  it('fails: the map as it was before the horses names the five units and 西夏\'s leader', () => {
+    const horses = map.resources.findIndex((entry) => entry.id === 'horses');
+    const resource = Int16Array.from(map.resource);
+    for (const [nation] of HORSE_NATIONS) {
+      const polity = map.polities.findIndex((entry) => entry.id === nation);
+      resource.forEach((value, hex) => {
+        if (value === horses && map.zones[map.zone[hex]!]?.polity === polity) resource[hex] = -1;
+      });
+    }
+    const findings = checkKits({ ...map, resource }).map((entry) => `${entry.nation} ${entry.part}: ${entry.what}`);
+    expect(findings).toEqual([
+      'yan unit: youzhouCavalry',
+      'jin unit: bingzhouCavalry',
+      'xixia unit: ironHawk',
+      'xixia leader: {"type":"startXp","xp":4,"unit":{"classes":["cavalry"]}}',
+      'liaodong unit: guanningCavalry',
+      'fuyu unit: armouredCavalry',
+    ]);
+  });
+});
