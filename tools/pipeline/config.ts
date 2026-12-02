@@ -44,10 +44,16 @@ export const LAYOUT_KM: HexLayout = {
 /** Samples per row of the heightmap. The number of rows follows from the frame. */
 export const HEIGHTMAP_WIDTH = 2048;
 export const HEIGHTMAP_BASE_METRES = -11000;
-/** The step of the stored samples: nothing finer shows on the board. */
-export const HEIGHTMAP_METRES_PER_UNIT = 2;
-/** The grid elevations are put on before they are stored: as fine as the elevation model is interpolated. */
-export const HEIGHTMAP_SOURCE_STEP_METRES = 0.5;
+/** The unit of a stored sample, and the grid elevations are put on: as fine as the elevation model is interpolated. */
+export const HEIGHTMAP_METRES_PER_UNIT = 0.5;
+/**
+ * Within this many metres of sea level every sample keeps the full
+ * precision: where the ground is that low, the shore is drawn where it
+ * crosses the water, and half a metre moves it.
+ */
+export const HEIGHTMAP_SHORE_METRES = 8;
+/** Elsewhere samples are stored in steps of this: nothing finer shows on the board. */
+export const HEIGHTMAP_STEP_METRES = 2;
 /** Below this elevation the sea floor is stored in steps of `HEIGHTMAP_DEEP_STEP_METRES`: it is seen through deep water only. */
 export const HEIGHTMAP_DEEP_METRES = -96;
 export const HEIGHTMAP_DEEP_STEP_METRES = 32;

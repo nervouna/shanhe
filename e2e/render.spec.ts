@@ -544,7 +544,7 @@ test('the real map loads behind an indicator, from the packed heightmap and the 
     const heightmap = window.__shanhe?.state.map.heightmap;
     return heightmap === undefined ? null : { encoding: heightmap.encoding, metresPerUnit: heightmap.metresPerUnit };
   });
-  expect(map).toEqual({ encoding: 'predicted-deflate-raw', metresPerUnit: 2 });
+  expect(map).toEqual({ encoding: 'predicted-deflate-raw', metresPerUnit: 0.5 });
 
   // every request went to the site itself
   const origin = new URL(page.url()).origin;

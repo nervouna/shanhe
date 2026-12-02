@@ -18,8 +18,8 @@ import {
 } from '../../src/shared/mapData.ts';
 import type { MapData } from '../../src/shared/mapData.ts';
 import { HEIGHTMAP_ENCODING } from '../../src/shared/heightCodec.ts';
-import { HEIGHTMAP_BASE_METRES, HEIGHTMAP_DEEP_METRES, HEIGHTMAP_DEEP_STEP_METRES, HEIGHTMAP_METRES_PER_UNIT } from './config.ts';
-import { sampleMetres } from './heightFile.ts';
+import { HEIGHTMAP_BASE_METRES, HEIGHTMAP_METRES_PER_UNIT } from './config.ts';
+import { heightSample, sampleMetres } from './heightFile.ts';
 import { edgeCorners, edgeKey } from './hexEdges.ts';
 
 /** What the map must satisfy (issue #4 and `docs/design/01-world-and-map.md`). */
@@ -68,7 +68,7 @@ export function validateHeightmap(map: MapData, samples: Uint16Array, fileBytes:
   if (h.metresPerUnit !== HEIGHTMAP_METRES_PER_UNIT || h.baseMetres !== HEIGHTMAP_BASE_METRES) {
     errors.push(`heightmap is described as ${h.metresPerUnit} m per unit from ${h.baseMetres} m, the pipeline writes ${HEIGHTMAP_METRES_PER_UNIT} m from ${HEIGHTMAP_BASE_METRES} m`);
   }
-  // every sample is one the pipeline stores: the deep sea floor sits on its coarse steps
+  // every sample is one the pipeline stores: on the step that holds at its elevation
   let offGrid = 0;
   let lowest = Infinity;
   let highest = -Infinity;
@@ -76,9 +76,9 @@ export function validateHeightmap(map: MapData, samples: Uint16Array, fileBytes:
     const metres = sampleMetres(value);
     lowest = Math.min(lowest, metres);
     highest = Math.max(highest, metres);
-    if (metres < HEIGHTMAP_DEEP_METRES && metres % HEIGHTMAP_DEEP_STEP_METRES !== 0) offGrid++;
+    if (heightSample(metres) !== value) offGrid++;
   }
-  if (offGrid > 0) errors.push(`${offGrid} samples of the deep sea floor are not on the ${HEIGHTMAP_DEEP_STEP_METRES} m steps the pipeline stores`);
+  if (offGrid > 0) errors.push(`${offGrid} heightmap samples are not on the steps the pipeline stores (see heightFile.ts)`);
   if (lowest <= HEIGHTMAP_BASE_METRES || lowest > -5000) errors.push(`the lowest heightmap sample is at ${lowest} m`);
   if (highest < 6000 || highest > 9000) errors.push(`the highest heightmap sample is at ${highest} m`);
   if (totalBytes > RULES.maxDataBytes) {

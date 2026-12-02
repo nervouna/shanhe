@@ -5,9 +5,10 @@
  *
  * Elevations are stored coarser than the source resolves them, because
  * nothing finer shows on the board and every bit of precision that is kept
- * costs download: land and shallow water in steps of two metres, the sea
- * floor below a hundred metres, which is seen through deep water only, in
- * steps of thirty-two.
+ * costs download: in steps of two metres, and the sea floor below a hundred
+ * metres, which is seen through deep water only, in steps of thirty-two.
+ * Only within a few metres of sea level every half metre is kept: there
+ * the shore is drawn where the ground crosses the water.
  */
 
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
@@ -17,44 +18,40 @@ import {
   HEIGHTMAP_DEEP_METRES,
   HEIGHTMAP_DEEP_STEP_METRES,
   HEIGHTMAP_METRES_PER_UNIT,
-  HEIGHTMAP_SOURCE_STEP_METRES,
+  HEIGHTMAP_SHORE_METRES,
+  HEIGHTMAP_STEP_METRES,
 } from './config.ts';
 
 /** The stored value of sea level. */
 const SEA_LEVEL_VALUE = -HEIGHTMAP_BASE_METRES / HEIGHTMAP_METRES_PER_UNIT;
-const DEEP_UNITS = HEIGHTMAP_DEEP_STEP_METRES / HEIGHTMAP_METRES_PER_UNIT;
 
 for (const [name, value] of [
   ['sea level', SEA_LEVEL_VALUE],
-  ['the deep step', DEEP_UNITS],
+  ['the step', HEIGHTMAP_STEP_METRES / HEIGHTMAP_METRES_PER_UNIT],
+  ['the deep step', HEIGHTMAP_DEEP_STEP_METRES / HEIGHTMAP_STEP_METRES],
+  ['the shore band', HEIGHTMAP_SHORE_METRES / HEIGHTMAP_STEP_METRES],
   ['the deep limit', HEIGHTMAP_DEEP_METRES / HEIGHTMAP_DEEP_STEP_METRES],
 ] as const) {
   if (!Number.isInteger(value)) throw new Error(`heightmap config: ${name} is not a whole number of steps`);
 }
 
-/**
- * The stored sample for an elevation that is given on the source grid:
- * `steps` times {@link HEIGHTMAP_SOURCE_STEP_METRES} above the base.
- *
- * Sea level is stored exactly, and rounding never moves a sample across it.
- */
-export function heightSampleFromSourceSteps(steps: number): number {
-  const metres = HEIGHTMAP_BASE_METRES + steps * HEIGHTMAP_SOURCE_STEP_METRES;
-  const value =
-    metres >= HEIGHTMAP_DEEP_METRES
-      ? SEA_LEVEL_VALUE + Math.round(metres / HEIGHTMAP_METRES_PER_UNIT)
-      : SEA_LEVEL_VALUE + Math.round(metres / HEIGHTMAP_DEEP_STEP_METRES) * DEEP_UNITS;
-  return Math.max(0, Math.min(65535, value));
+/** The step elevations around `metres` are stored in. */
+export function heightStep(metres: number): number {
+  if (Math.abs(metres) <= HEIGHTMAP_SHORE_METRES) return HEIGHTMAP_METRES_PER_UNIT;
+  return metres >= HEIGHTMAP_DEEP_METRES ? HEIGHTMAP_STEP_METRES : HEIGHTMAP_DEEP_STEP_METRES;
 }
 
 /**
- * The stored sample for an elevation in metres. The elevation is first put
- * on the source grid of half metres, which is as fine as the elevation
- * model is interpolated, and then stored in the file's steps.
+ * The stored sample for an elevation in metres: the elevation on the grid
+ * of the file's unit, rounded to the step that holds where it lies. Steps
+ * are counted from sea level, so sea level is stored exactly, and within
+ * the shore band nothing is rounded at all.
  */
 export function heightSample(metres: number): number {
-  const steps = Math.round((metres - HEIGHTMAP_BASE_METRES) / HEIGHTMAP_SOURCE_STEP_METRES);
-  return heightSampleFromSourceSteps(Math.max(0, steps));
+  const onGrid = Math.round(metres / HEIGHTMAP_METRES_PER_UNIT) * HEIGHTMAP_METRES_PER_UNIT;
+  const step = heightStep(onGrid);
+  const stored = Math.round(onGrid / step) * step;
+  return Math.max(0, Math.min(65535, SEA_LEVEL_VALUE + Math.round(stored / HEIGHTMAP_METRES_PER_UNIT)));
 }
 
 /** The elevation in metres a stored sample stands for. */
@@ -64,8 +61,8 @@ export function sampleMetres(value: number): number {
 
 /** How far a stored sample may be from the elevation it was made from, in metres. */
 export function heightTolerance(metres: number): number {
-  const step = metres >= HEIGHTMAP_DEEP_METRES - HEIGHTMAP_SOURCE_STEP_METRES / 2 ? HEIGHTMAP_METRES_PER_UNIT : HEIGHTMAP_DEEP_STEP_METRES;
-  return step / 2 + HEIGHTMAP_SOURCE_STEP_METRES / 2;
+  const onGrid = Math.round(metres / HEIGHTMAP_METRES_PER_UNIT) * HEIGHTMAP_METRES_PER_UNIT;
+  return heightStep(onGrid) / 2 + HEIGHTMAP_METRES_PER_UNIT / 2;
 }
 
 /** The content of the heightmap file for `width * height` samples. */

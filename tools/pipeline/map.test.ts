@@ -142,11 +142,11 @@ describe('the committed map', () => {
     // a deep sample off the coarse steps of the sea floor
     const deep = off.findIndex((value) => map.heightmap.baseMetres + value * map.heightmap.metresPerUnit < -2000);
     off[deep] = (off[deep] as number) + 1;
-    expect(validateHeightmap(map, off, heightmapBytes, totalBytes).join()).toMatch(/1 samples of the deep sea floor are not on/);
+    expect(validateHeightmap(map, off, heightmapBytes, totalBytes).join()).toMatch(/1 heightmap samples are not on the steps/);
     expect(validateHeightmap(map, heightmap.subarray(1), heightmapBytes, totalBytes).join()).toMatch(/samples, expected/);
     expect(validateHeightmap(map, heightmap, heightmapBytes, RULES.maxDataBytes + 1).join()).toMatch(/public\/data holds/);
-    const raw = { ...map, heightmap: { ...map.heightmap, metresPerUnit: 0.5 } };
-    expect(validateHeightmap(raw, heightmap, heightmapBytes, totalBytes).join()).toMatch(/described as 0.5 m per unit/);
+    const other = { ...map, heightmap: { ...map.heightmap, metresPerUnit: 1 } };
+    expect(validateHeightmap(other, heightmap, heightmapBytes, totalBytes).join()).toMatch(/described as 1 m per unit/);
   });
 
   it('has a heightmap that covers the grid and shows places at their height, through the warp', () => {
