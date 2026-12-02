@@ -2333,8 +2333,17 @@ export function createApp(options: AppOptions): App {
       return waiting.includes(offer.from);
     });
     if (s.result !== null && screen === 'game') {
+      // the end screen stands alone: nothing of the game that is over stays open under it
       screen = 'end';
       menuOpen = false;
+      kitOpen = false;
+      overlay = null;
+      cityPanel = null;
+      polityPanel = null;
+      placing = null;
+      striking = null;
+      trade.clear(appView);
+      select(null);
       clearAutosave(board.source);
     }
   };

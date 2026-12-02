@@ -39,6 +39,8 @@
         /* the height of a row of the majors strip, and the room the two buttons under the top bar take */
         --major: 28px;
         --under-slots: 44px;
+        /* the height of the main action button */
+        --action: 48px;
       }
       /*
        * On a touch device every control is at least 36 pixels of the screen
@@ -617,6 +619,10 @@
       #end-result {
         margin: 0 0 var(--s3);
       }
+      /* the end of the game lies above everything: the HUD, its panels and notifications, the overlays and the toast */
+      #end {
+        z-index: 7;
+      }
 
       /* the HUD */
       #topbar {
@@ -833,6 +839,8 @@
       }
       #ui #main-action {
         min-width: 176px;
+        height: var(--action);
+        box-sizing: border-box;
         padding: var(--s3) 18px;
         border-color: var(--line-strong);
         background: var(--ink-solid);
@@ -1139,16 +1147,18 @@
       }
 
       /* the menu and its settings */
+      /* under the strip of major nations and above the main action button: it covers neither */
       #menu {
+        --menu-top: calc(var(--bar) + 20px + var(--major) * var(--majors-rows, 1));
         position: fixed;
-        top: calc(var(--bar) + var(--s1));
+        top: var(--menu-top);
         right: var(--s3);
         display: flex;
         flex-direction: column;
         gap: var(--s1);
         width: 236px;
-        /* on a small window at a large interface size the menu is taller than the window: it scrolls */
-        max-height: calc(100% - var(--bar) - var(--s3));
+        /* on a small window at a large interface size the menu is taller than the room between the two: it scrolls */
+        max-height: calc(100% - var(--menu-top) - var(--action) - var(--s3) - var(--s2));
         overflow-y: auto;
         scrollbar-width: thin;
         scrollbar-color: var(--line) transparent;
