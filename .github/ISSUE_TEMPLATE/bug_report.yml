@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Commit hash, or the URL you played at
+      description: Commit hash of the checkout you ran
     validations:
       required: true
   - type: input
