@@ -606,7 +606,8 @@ export function createPieces(surface: Surface, environment: Texture): Pieces {
   /** Lays every piece out for the current zoom: stacks, the room markers make, heights. */
   const relayout = (): void => {
     version++;
-    hover = zoom > 1 ? hoverGiven : 0;
+    // it comes in as the pieces turn into markers: near the ground a piece stands on its shade
+    hover = hoverGiven * markerShare(zoom);
     const effects = geometry.getAttribute('pieceEffect') as InstancedBufferAttribute;
     const radius = RADIUS * layout.size * zoom;
     const standing: Standing[] = [];

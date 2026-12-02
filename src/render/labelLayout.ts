@@ -229,17 +229,28 @@ export function discRect(
 
 /**
  * The rectangle on screen around a whole piece as drawn, from its foot to
- * its top face, the count of a stack included (it lies on the face).
+ * its top face, the count of a stack included (it lies on the face). On the
+ * safe side: the face lies flat and is seen at an angle, so it is at most
+ * as large on screen as the square taken for it here.
  *
+ * @param pixelsPerUnit CSS pixels per world unit at distance 1 from the camera.
  * @param top the middle of the top face, the radius and the height of the piece, in world units.
  */
 export function pieceRect(
   project: ProjectPoint,
+  pixelsPerUnit: number,
   top: { readonly x: number; readonly y: number; readonly z: number; readonly radius: number; readonly height: number },
 ): ScreenRect | null {
-  const face = discRect(project, top, 0, 16);
-  if (face === null) return null;
-  return unionRect(face, discRect(project, { ...top, y: top.y - top.height }, 0, 16));
+  const face = project(top.x, top.y, top.z);
+  const foot = project(top.x, top.y - top.height, top.z);
+  if (face === null || foot === null) return null;
+  const half = (top.radius * pixelsPerUnit) / Math.min(face.depth, foot.depth);
+  return {
+    minX: Math.min(face.x, foot.x) - half,
+    maxX: Math.max(face.x, foot.x) + half,
+    minY: Math.min(face.y, foot.y) - half,
+    maxY: Math.max(face.y, foot.y) + half,
+  };
 }
 
 /** The rectangle on screen around a square that lies level, of half side `half` around a point. */

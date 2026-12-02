@@ -165,7 +165,41 @@ export interface NameView {
   groundY(x: number, z: number): number;
   /** Whether a name written there would cover something it must keep off. */
   blocked(quad: NameQuad): boolean;
+  /** Whether a point of the screen lies on something a name must keep off: a quick first look at the middle of a place. */
+  occupied?(x: number, y: number): boolean;
+  /**
+   * Where each polity's name was written in the last view, by polity. With it a
+   * name whose best place is taken stays where it was while that is still
+   * free and the zoom is the same, and is not looked for anew in every frame
+   * of a pan; without it every view is laid out from scratch.
+   */
+  readonly memory?: Map<number, RememberedName>;
+  /**
+   * The camera is on its way: a name that found no place in the last view,
+   * at the same zoom, is not looked for again in this one (the search for a
+   * place that is not there is the long one). `skipped` is called for each;
+   * whoever lays the names out does it once more when the camera rests.
+   */
+  readonly hurry?: boolean;
+  skipped?(): void;
 }
+
+/** A name's place in an earlier view. */
+export interface RememberedName {
+  readonly x: number;
+  readonly z: number;
+  readonly dx: number;
+  readonly dz: number;
+  /** Its height on the ground, the scale of the view it was found in, and the shape of the name. */
+  readonly tall: number;
+  readonly pixel: number;
+  readonly aspect: number;
+  /** `none`: it found no place. */
+  readonly where: NameWhere | 'none';
+}
+
+/** The height of the ground under the middle of a strip, looked up once. */
+const stripHeights = new WeakMap<NameStrip, number>();
 
 /** Heights of a name on screen, in CSS pixels. */
 export interface NameSizes {
@@ -207,15 +241,12 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
   if (centre === null) return null;
   const pixel = perPixel * centre.depth;
 
-  const siteAt = (x: number, z: number, angle: number | null, wide: number, tall: number, where: NameWhere): NameSite | null => {
-    // written so that it reads from left to right on screen; `null` is level on screen
-    let dx = angle === null ? rightX : Math.cos(angle);
-    let dz = angle === null ? rightZ : Math.sin(angle);
-    if (dx * rightX + dz * rightZ < 0) {
-      dx = -dx;
-      dz = -dz;
+  const written = (x: number, y: number, z: number, dx: number, dz: number, wide: number, tall: number, where: NameWhere): NameSite | null => {
+    // the middle first: most places that are taken are taken there
+    if (view.occupied !== undefined) {
+      const middle = project(x, y, z);
+      if (middle === null || view.occupied(middle.x, middle.y)) return null;
     }
-    const y = view.groundY(x, z);
     const corners: ScreenPoint[] = [];
     for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
       const corner = project(x + (dx * a * wide) / 2 + (dz * b * tall) / 2, y, z + (dz * a * wide) / 2 - (dx * b * tall) / 2);
@@ -224,19 +255,49 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
     }
     const quad = { corners, rect: rectAround(corners) };
     if (view.blocked(quad)) return null;
+    view.memory?.set(placement.polity, { x, z, dx, dz, tall, pixel, aspect, where });
     return { x, y, z, dx, dz, wide, tall, quad, where };
   };
-  const onStrip = (strip: NameStrip, tall: number, where: NameWhere): NameSite | null =>
-    siteAt(strip.x, strip.z, strip.angle, tall * aspect, tall, where);
+  const siteAt = (x: number, y: number, z: number, angle: number | null, wide: number, tall: number, where: NameWhere): NameSite | null => {
+    // written so that it reads from left to right on screen; `null` is level on screen
+    let dx = angle === null ? rightX : Math.cos(angle);
+    let dz = angle === null ? rightZ : Math.sin(angle);
+    if (dx * rightX + dz * rightZ < 0) {
+      dx = -dx;
+      dz = -dz;
+    }
+    return written(x, y, z, dx, dz, wide, tall, where);
+  };
+  const onStrip = (strip: NameStrip, tall: number, where: NameWhere): NameSite | null => {
+    let y = stripHeights.get(strip);
+    if (y === undefined) {
+      y = view.groundY(strip.x, strip.z);
+      stripHeights.set(strip, y);
+    }
+    return siteAt(strip.x, y, strip.z, strip.angle, tall * aspect, tall, where);
+  };
 
   // as large as the territory allows, within what is readable
   const room = fitName(placement, aspect).height;
   const ideal = Math.min(Math.max(room, sizes.min * pixel), sizes.max * pixel);
   const floor = Math.min(sizes.floor * pixel, ideal);
   let strips: readonly NameStrip[] | null = null;
+  const before = view.memory?.get(placement.polity);
+  const sameZoom = before !== undefined && before.aspect === aspect && Math.abs(before.pixel / pixel - 1) < 0.02;
+  const nowhere: RememberedName = { x: placement.x, z: placement.z, dx: 1, dz: 0, tall: 0, pixel, aspect, where: 'none' };
+  view.memory?.set(placement.polity, nowhere);
   for (let tall = ideal; ; tall = Math.max(tall * SHRINK, floor)) {
     const home = onStrip(placement, tall, 'home');
     if (home !== null) return home;
+    if (tall === ideal && sameZoom && before.where === 'none' && view.hurry === true) {
+      view.skipped?.();
+      return null;
+    }
+    if (tall === ideal && sameZoom && before.where !== 'none') {
+      // the best place is taken: where it was in the last view, if the zoom is the same and the place still free
+      const kept = written(before.x, view.groundY(before.x, before.z), before.z, before.dx, before.dz, before.tall * aspect, before.tall, before.where);
+      if (kept !== null) return kept;
+    }
     strips ??= placement.alternates();
     // at the least sizes a name may reach over the border of a small territory, as it does on the best strip
     const spill = tall <= sizes.min * pixel * 1.001;
@@ -278,7 +339,7 @@ export function placeName(placement: NamePlacement, aspect: number, view: NameVi
             if (placement.foreign(x + rightX * i * wide + downX * j * tall, z + rightZ * i * wide + downZ * j * tall)) foreign = true;
           }
           if (foreign !== onForeign) continue;
-          const site = siteAt(x, z, null, wide, tall, 'beside');
+          const site = siteAt(x, view.groundY(x, z), z, null, wide, tall, 'beside');
           if (site !== null) return site;
         }
       }
@@ -295,7 +356,7 @@ export interface NameRequest {
 }
 
 /** The view the names are laid out for. */
-export interface NamesView extends Omit<NameView, 'blocked'> {
+export interface NamesView extends Omit<NameView, 'blocked' | 'occupied' | 'skipped'> {
   /** Size of the view in CSS pixels. */
   readonly width: number;
   readonly height: number;
@@ -318,12 +379,19 @@ export function layOutNames(
   obstacles: readonly ScreenRect[],
   view: NamesView,
   sizes: NameSizes,
-): { readonly sites: (NameSite | null)[]; readonly hidden: number[] } {
+): { readonly sites: (NameSite | null)[]; readonly hidden: number[]; readonly skipped: number } {
   const taken = createRectIndex();
   for (const rect of obstacles) taken.add(rect);
   const placed: NameQuad[] = [];
+  let skipped = 0;
   const nameView: NameView = {
     ...view,
+    skipped() {
+      skipped++;
+    },
+    occupied(x, y) {
+      return taken.some({ minX: x, minY: y, maxX: x, maxY: y }, 0, (rect) => x > rect.minX && x < rect.maxX && y > rect.minY && y < rect.maxY);
+    },
     blocked(quad) {
       if (taken.some(quad.rect, NAME_CLEARANCE, (rect) => quadOverlapsRect(quad, rect, NAME_CLEARANCE))) return true;
       for (const other of placed) {
@@ -370,5 +438,5 @@ export function layOutNames(
     placed.push(site.quad);
     sites.push(site);
   }
-  return { sites, hidden };
+  return { sites, hidden, skipped };
 }

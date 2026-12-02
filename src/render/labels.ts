@@ -40,7 +40,7 @@ import type { CityTierId, LabelBox, LabelSide, ScreenRect } from './labelLayout.
 import { CAPITAL_MARKER_FACTOR } from './cityLayout.ts';
 import type { DrawnMarker } from './pieces.ts';
 import { layOutNames } from './nameLayout.ts';
-import type { NameWhere, ScreenPoint } from './nameLayout.ts';
+import type { NameWhere, RememberedName, ScreenPoint } from './nameLayout.ts';
 import type { NamePlacement } from './politicalNames.ts';
 
 export interface CityLabel {
@@ -318,6 +318,8 @@ export function createLabels(): Labels {
   let lastMarkers: readonly DrawnMarker[] | null = null;
   let citySides = new Map<number, LabelSide>();
   let shownNames: ShownName[] = [];
+  /** Where each name was written last: a pan keeps the names where they are while their places stay free. */
+  const nameMemory = new Map<number, RememberedName>();
   let hiddenNames: number[] = [];
   let markerRects = new Map<number, ScreenRect>();
   let cityRects = new Map<number, ScreenRect>();
@@ -402,6 +404,7 @@ export function createLabels(): Labels {
     },
     setNames(next) {
       // the larger territories choose their place first
+      nameMemory.clear();
       names = next.slice().sort((a, b) => b.placement.hexes - a.placement.hexes || a.placement.polity - b.placement.polity);
       atlasDirty = true;
       layoutDirty = true;
@@ -441,11 +444,15 @@ export function createLabels(): Labels {
         labelView.cityMarkerHalf,
         0,
       ];
+      let viewChanged = false;
       for (let i = 0; i < view.length; i++) {
+        if (lastView[i] !== view[i]) viewChanged = true;
         if (lastView[i] !== view[i]) same = false;
         lastView[i] = view[i] as number;
       }
       if (same) return shown;
+      /** The view itself changed: the camera is on its way. */
+      const moving = viewChanged;
       layoutDirty = false;
       if (atlasDirty) rebuildAtlas();
 
@@ -520,7 +527,7 @@ export function createLabels(): Labels {
         const rect = characterRect(project, pixelsPerUnit, marker);
         if (rect === null || !near(rect)) continue;
         characters.push(rect);
-        const whole = pieceRect(project, marker);
+        const whole = pieceRect(project, pixelsPerUnit, marker);
         if (whole !== null) pieceRects.set(marker.id, whole);
       }
       const asMarkers = labelView.cityMarkerShare >= 0.5;
@@ -572,12 +579,16 @@ export function createLabels(): Labels {
             rightZ: right.z / flat,
             hexSize: labelView.hexSize,
             groundY: labelView.groundY,
+            memory: nameMemory,
+            hurry: moving,
             width,
             height,
           },
           { min: NAME_MIN_HEIGHT, max: NAME_MAX_HEIGHT, floor: NAME_FLOOR_HEIGHT },
         );
         unwritten.push(...laidOut.hidden);
+        // names that were not looked for while the camera moved are looked for in the next frame
+        if (laidOut.skipped > 0) layoutDirty = true;
         laidOut.sites.forEach((site, i) => {
           if (site === null) return;
           const { placement, slot } = requests[i] as (typeof requests)[number];

@@ -68,7 +68,7 @@ describe('what a name keeps off', () => {
         const pose = cameraPose({ x: 20, z: 20, distance, yaw }, limits, 0);
         const project: ProjectPoint = (x, y, z) => screenPoint(pose, CAMERA_FOV, 1280, 800, [x, y, z]);
         const piece = { x: 22, y: 1.2, z: 19, radius: 3, height: 1.2 };
-        const whole = pieceRect(project, piece)!;
+        const whole = pieceRect(project, 800 / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360)), piece)!;
         // every point of the rim, at the foot and at the face, lies inside it (to a hundredth of a pixel)
         for (let k = 0; k < 360; k += 5) {
           for (const y of [piece.y, piece.y - piece.height]) {

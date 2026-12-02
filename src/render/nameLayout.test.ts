@@ -236,7 +236,7 @@ describe('the names of the polities on the real map', () => {
     const stands = pieces.map((piece) => (piece.id < 1000 ? { ...piece, z: piece.z + GARRISON_OFFSET * layout.size * (zoom - 1) } : piece));
     const pieceRects: ScreenRect[] = [];
     for (const marker of layOutMarkers(stands, radius).markers) {
-      const whole = pieceRect(project, { x: marker.x, y: tall, z: marker.z, radius, height: tall });
+      const whole = pieceRect(project, height / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360)), { x: marker.x, y: tall, z: marker.z, radius, height: tall });
       if (whole !== null) pieceRects.push(whole);
     }
     const half = cityMarkerHalf(distance, height, layout.size, political);
